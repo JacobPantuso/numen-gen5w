@@ -477,15 +477,16 @@ public final class MainActivity extends Activity {
         place(scroll, 64, 176, 1792, 500);
     }
 
-    /** the error card over the screen: a coloured bar, the message and an OK */
+    /** the error card over a dimmed screen: the message, one short line if there is one, and an OK; sized to its content */
     private void renderError() {
-        int stripe = error.startsWith("This car") ? CRITICAL : WARNING;
+        int pad = 48, w = 1000, titleH = 60, bodyH = 44, gap = 12, btnH = 96, btnW = 240;
+        int h = pad + titleH + (errorBody != null ? gap + bodyH : 0) + 32 + btnH + pad;
+        int x = (DESIGN_W - w) / 2, y = (DESIGN_H - h) / 2;
         box(0, 0, DESIGN_W, DESIGN_H, 0xB3000000, 0);
-        box(440, 150, 1040, 420, SURFACE, 28);
-        box(440, 150, 1040, 10, stripe, 4);
-        text(error, 46, WHITE, true, 496, 200, 928, 140).setMaxLines(2);
-        if (errorBody != null) text(errorBody, 30, SECONDARY, false, 496, 350, 928, 44);
-        pill("OK", 1200, 450, 240, 96, ACCENT, ON_ACCENT, new View.OnClickListener() {
+        box(x, y, w, h, SURFACE, 28);
+        text(error, 46, WHITE, true, x + pad, y + pad, w - 2 * pad, titleH);
+        if (errorBody != null) text(errorBody, 30, SECONDARY, false, x + pad, y + pad + titleH + gap, w - 2 * pad, bodyH);
+        pill("OK", x + w - pad - btnW, y + h - pad - btnH, btnW, btnH, ACCENT, ON_ACCENT, new View.OnClickListener() {
             public void onClick(View v) {
                 error = null;
                 errorBody = null;

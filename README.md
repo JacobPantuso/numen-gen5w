@@ -37,9 +37,9 @@ reply, and a status summary each minute. Keys, MACs, nonces and the QR payload a
 
 ## The Numen screen
 
-`app/` builds `Numen.apk` (`app/build.sh`; the car build targets API 19 and has `sharedUserId=android.uid.system`, which
-`numen.ctl` needs). `TARGET_SDK=30 DEBUGGABLE=1 app/build.sh` makes `Numen-emulator.apk` for the emulator: it has no system uid and
-is never shipped. The screen shows fake data with the intent extra `preview=home|pair|error-park|error-full|error-paused|log`.
+`app/` builds `Numen.apk` (`app/build.sh`; the car build targets API 19, with no shared uid). `numen.ctl` accepts root, system,
+and the app's own uid, found by package name in `/data/system/packages.list`. `TARGET_SDK=30 DEBUGGABLE=1 app/build.sh` makes
+`Numen-emulator.apk` for the emulator: debuggable, never shipped. The screen shows fake data with the intent extra `preview=home|pair|error-park|error-full|error-paused|log`.
 Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `[app.1]`). Screenshots: `screenshots/android/`.
 
 ## Not done
@@ -48,7 +48,7 @@ Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `
   leaves the pack line out.
 - `ERR busy_other_projection` is not implemented (see `projection.ev-routing`'s `native/README.md`): Numen conditioning is
   CarPlay-only in practice.
-- Nothing is verified on the car: the setup report, the numen.ctl access from the app (system uid), and the car's READY flag
+- Nothing is verified on the car: the setup report, the numen.ctl access from the app (its uid via packages.list), and the car's READY flag
   lookup are unconfirmed until the first install.
 
 Requires `projection.ev-routing` (the `epp.precondition` socket, its REQ/REL/STATE lines). The daemon sends no other car write.

@@ -7,11 +7,47 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 
-/** The local socket "numen.ctl": root and system only. One command per connection, one reply line (Ctl.command). */
+/**
+ * The local socket "numen.ctl". One command per connection, one reply (Ctl.command). Accepted peers: root (0), system
+ * (1000), and the Numen APK's own uid, read from /data/system/packages.list (re-read when an unknown uid connects, so
+ * the APK can be installed after the daemon starts).
+ */
 final class CtlSocket {
-    static final String NAME = "numen.ctl";
+    static final String NAME = "numen.ctl", APP = "com.nemesis.numen", PACKAGES = "/data/system/packages.list";
+    /** the app uid last accepted; -1 until a connection from it. Guarded by admit(). */
+    private static int appUid = -1;
+    /** the last uid logged as accepted, so each change is logged once */
+    private static int loggedUid = -2;
 
     private CtlSocket() {}
+
+    /** whether a peer uid may use the control socket; packages is the text of packages.list */
+    static boolean allowed(int uid, String packages) {
+        if (uid == 0 || uid == 1000) return true;
+        return uid >= 0 && uid == PackageUid.parse(packages, APP);
+    }
+
+    /**
+     * The check for one connection, run on the connection's thread. Root and system pass with no file read. The app's
+     * uid is cached; an unknown uid re-reads packages.list (the APK may have been installed after the daemon started).
+     * Logs each accepted uid once and every refusal.
+     */
+    static synchronized boolean admit(int uid, String listPath) {
+        boolean ok = uid == 0 || uid == 1000 || uid == appUid;
+        if (!ok && uid >= 0) {
+            appUid = PackageUid.parse(Discovery.read(listPath), APP);
+            ok = uid == appUid;
+        }
+        if (ok) {
+            if (uid != loggedUid) {
+                loggedUid = uid;
+                Log.i("ctl", "accepted uid " + uid);
+            }
+        } else {
+            Log.w("ctl", "refused uid " + uid + " (not root, system, or " + APP + ")");
+        }
+        return ok;
+    }
 
     static void start(final Hub hub) throws java.io.IOException {
         final LocalServerSocket server = new LocalServerSocket(NAME);
@@ -46,7 +82,7 @@ final class CtlSocket {
             c.setSoTimeout(5000);
             int uid = c.getPeerCredentials().getUid();
             String reply;
-            if (uid != 0 && uid != 1000) {
+            if (!admit(uid, PACKAGES)) {
                 reply = "ERR forbidden";
             } else {
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));

@@ -14,7 +14,7 @@ postinstall=scripts/post.sh
 ; The head unit's side of the Numen link (docs/protocol.md). The daemon connects out to the phone on the car's Wi-Fi
 ; (TCP 47620) and never opens a port on the network. Its only car write is a conditioning request, through the
 ; conditioning socket of projection.ev-routing (epp.precondition), which stays the single owner of those calls.
-; Its control socket numen.ctl (root and system) is for the Numen screen.
+; Its control socket numen.ctl (root, system, and the Numen app's uid) is for the Numen screen.
 [service.0]
 name=daemon
 kind=sh
@@ -23,7 +23,7 @@ uid=root
 mode=restart
 
 ; The Numen screen: pairing (the QR), phones, conditioning and the log. It talks to the daemon only through numen.ctl.
-; It is built from app/ (app/build.sh; the car build has the system uid that numen.ctl takes).
+; It is built from app/ (app/build.sh; numen.ctl admits the app by its uid in packages.list).
 [app.1]
 kind=apk
 path=app/Numen.apk

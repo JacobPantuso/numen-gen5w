@@ -49,6 +49,7 @@ public final class Tests {
         corruptFiles();
         logging();
         control();
+        controlUids();
         System.out.println(fails == 0 ? "all " + checks + " checks passed" : fails + " of " + checks + " FAILED");
         if (fails != 0) System.exit(1);
     }
@@ -916,6 +917,44 @@ public final class Tests {
         check("unknown command", Ctl.command(hub, "UNPAIR").equals("ERR unknown_command"));
         check("PAIR_OPEN then CANCEL", Ctl.command(hub, "PAIR_OPEN").startsWith("numen://") && Ctl.command(hub, "PAIR_CANCEL").equals("OK")
                 && hub.pairing() == null);
+    }
+
+    /** numen.ctl peers: root, system, and the Numen APK's uid from a fake packages.list (any later install counts) */
+    static void controlUids() {
+        String list = "com.android.settings 1000 0 /data/data/com.android.settings\n"
+                + "com.nemesis.numen 10230 0 /data/app/com.nemesis.numen-1/base.apk default:1:-1\n"
+                + "com.nemesis.epp 10141 0 /data/data/com.nemesis.epp\n";
+        check("packages.list: the app's uid", PackageUid.parse(list, "com.nemesis.numen") == 10230);
+        check("packages.list: an unlisted package has no uid", PackageUid.parse(list, "com.nemesis.none") == -1);
+        check("packages.list: an empty file has no uid", PackageUid.parse("", "com.nemesis.numen") == -1);
+        check("ctl: root and system are accepted", CtlSocket.allowed(0, "") && CtlSocket.allowed(1000, ""));
+        check("ctl: the Numen APK's uid is accepted", CtlSocket.allowed(10230, list));
+        check("ctl: another app's uid is refused", !CtlSocket.allowed(10141, list));
+        check("ctl: a uid that isn't listed is refused", !CtlSocket.allowed(10999, list));
+        check("ctl: with no packages.list only root and system", !CtlSocket.allowed(10230, ""));
+        String reinstalled = list.replace("10230", "10300");
+        check("ctl: a reinstall with a new uid is read from the new list", CtlSocket.allowed(10300, reinstalled)
+                && !CtlSocket.allowed(10230, reinstalled));
+        check("packages.list: CRLF line endings", PackageUid.parse("com.nemesis.numen 10230 0\r\n", "com.nemesis.numen") == 10230);
+        check("packages.list: a prefix of the name is not a match", PackageUid.parse("com.nemesis.numen.dev 10231 0\n", "com.nemesis.numen") == -1);
+        check("packages.list: a non-numeric uid is refused", PackageUid.parse("com.nemesis.numen abc 0\n", "com.nemesis.numen") == -1);
+        try {
+            java.io.File f = java.io.File.createTempFile("packages", ".list");
+            f.deleteOnExit();
+            java.io.FileWriter w = new java.io.FileWriter(f);
+            w.write("com.nemesis.numen 10230 0\n");
+            w.close();
+            check("admit: the app's uid is accepted from the file", CtlSocket.admit(10230, f.getPath()));
+            check("admit: a uid not in the file is refused", !CtlSocket.admit(10999, f.getPath()));
+            w = new java.io.FileWriter(f);
+            w.write("com.nemesis.numen 10300 0\n");
+            w.close();
+            check("admit: a reinstalled app is picked up on the unknown uid", CtlSocket.admit(10300, f.getPath()));
+            check("admit: the old uid is now refused", !CtlSocket.admit(10230, f.getPath()));
+            check("admit: root passes without reading the file", CtlSocket.admit(0, "/nonexistent"));
+        } catch (java.io.IOException e) {
+            check("admit: temp packages.list written (" + e + ")", false);
+        }
     }
 
     static String hex(byte[] b) {

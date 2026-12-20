@@ -54,7 +54,8 @@ final class Discovery {
         return ips;
     }
 
-    private static String read(String path) {
+    /** a file's text, or "" when it can't be read */
+    static String read(String path) {
         File f = new File(path);
         if (!f.canRead()) return "";
         StringBuilder sb = new StringBuilder();
