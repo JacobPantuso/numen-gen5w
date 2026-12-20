@@ -1,4 +1,4 @@
-# Numen link protocol, version 1
+# Numen link protocol, version 1 (rev 2, 2026-12-20)
 
 The one contract between the Numen iOS app and the Numen Nemesis package on a Gen5W head unit.
 Both sides implement exactly this. Change it only by bumping `v`.
@@ -21,7 +21,7 @@ Every frame: `u32 big-endian length N`, then `N` bytes of body.
   `tag = HMAC-SHA256(S, dir ‖ counter ‖ json)`, `dir` = one byte, `0x01` head unit → phone, `0x02` phone → head unit.
   Each direction's counter starts at 1 and must strictly increase; a frame with a bad tag or a counter that isn't
   higher than the last accepted one closes the connection.
-- Max body 64 KiB. Base64 below is standard with padding; `b64url` is URL-safe without padding.
+- Max body 64 KiB; JSON nesting deeper than 16 is rejected. Base64 below is standard with padding; `b64url` is URL-safe without padding.
 
 ## Keys
 
@@ -42,12 +42,17 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","phone":"<b64 phoneId>"|null,"pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.0.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition"]}`
-   While pairing is open the daemon sends `pair` and `phone: null`; otherwise `phone` = a stored phone it is trying.
-   `caps` lists only what this car can read right now.
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.0.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition"]}`
+   `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
 2. Phone → head unit, `auth`:
    `{"t":"auth","np":"<b64 16 bytes>","phone":"<b64 phoneId>","name":"Jacob's iPhone","mac":"<b64 HMAC(K, "numen-auth-p" ‖ nc ‖ np)>"}`
-   The phone answers a `hello` only if `car` (and `pair`, when pairing) match what it holds.
+   Which key `K` the phone uses, in this order:
+   1. It has just scanned a code and `pair` equals that code's pairId → `s`, with its existing `phoneId` if it has one
+      for this car (re-pairing), else a new one.
+   2. Otherwise, it holds `L` for this `car` → `L` (a paired phone reconnects normally, also while pairing is open).
+   3. Otherwise it closes without answering.
+   The head unit looks the phone up by `phone`: a stored phone → checks `L`, and while pairing is open also `s` (a match
+   on `s` re-pairs and replaces that entry); an unknown phone while pairing is open → `s`; else `unknown_phone`.
 3. Head unit → phone: `{"t":"auth_ok","mac":"<b64 HMAC(K, "numen-auth-c" ‖ nc ‖ np)>"}`,
    or `{"t":"error","code":"unknown_phone"|"pair_expired"|"pair_paused"|"full"|"not_park"|"version"}` and close.
 4. **Pairing only**, after `auth_ok`: both compute
@@ -55,7 +60,7 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
    Nothing is stored before this point. The head unit stores `{phoneId, name, L}` (a phone with the same phoneId is
    replaced; at most 4 phones), ends pairing, and the session continues with `K = s` until the next connection.
    Its first session frame is `{"t":"paired","car":"<b64 carId>","name":"IONIQ 6"}`. Numen stores `L` in the Keychain
-   (after first unlock, this device only), keyed by carId.
+   (after first unlock, this device only), keyed by carId, when the `paired` frame arrives (not at `auth_ok`).
 
 Failed `auth`: 5 within 10 minutes pauses pairing for 10 minutes (`pair_paused`).
 
@@ -64,14 +69,21 @@ Failed `auth`: 5 within 10 minutes pauses pairing for 10 minutes (`pair_paused`)
 Phone → head unit:
 - `{"t":"subscribe","fields":["soc","packTemp","range","charging","body","occupancy","condition"],"minIntervalMs":1000}`
 - `{"t":"condition","id":"<uuid>","mode":"now"|"charger","etaSec":1200,"distanceM":38000,"leaseSec":600}`
-  (`charger`: the package counts `etaSec` down itself; renew by sending the same id again)
+  `leaseSec` ≤ 1800, `etaSec` ≤ 14400. The request ends when its lease ends, whatever the ETA; renew by sending the same
+  id again. `charger`: the package counts `etaSec` down itself. Sending a new id replaces the phone's previous request
+  without stopping conditioning in between. After the car ends or times out a request, that id is not started again;
+  the phone must send a new id.
+  `etaSec` and `distanceM` may be omitted. Defaults (to be checked on the car): `now` → time = lease minutes,
+  distance = that many km (about 60 km/h); `charger` without `distanceM` → distance = ETA minutes in km.
 - `{"t":"condition_stop","id":"<uuid>"}`
 - `{"t":"unpair"}` → the head unit forgets this phone and closes.
-- `{"t":"ping"}`
+- `{"t":"ping"}`: at least every **5 s**. The head unit closes the link after **15 s** with no frame from the phone
+  (and releases that phone's conditioning requests).
 
 Head unit → phone:
 - `{"t":"status", ...}`: the first after `subscribe` is full; later ones carry only top-level keys that changed.
-  A value the car can't read is `null`. Fields:
+  A value the car can't read is `null`. `ready` and `gear` are always included, subscribed or not; other fields only
+  when subscribed. Fields:
   - `ready` bool, `gear` "P"|"R"|"N"|"D"|null
   - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number
   - `charging`: `{"plugged":bool,"plug":"ac"|"dc"|null,"active":bool,"powerKw":number,"minToFull":int,"limitAc":int,"limitDc":int}`
@@ -79,10 +91,11 @@ Head unit → phone:
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`
-- `{"t":"shutdown","reason":"ignition_off"}`: sent right after a final full `status` when the car leaves Ready or
-  the head unit starts shutting down.
-- `{"t":"error","code":"...","id":"<request id>"|null}`: e.g. `condition_unavailable` (EV Routing absent or CarPlay down),
-  `not_ready`, `setting_off`, `rate_limited`.
+- `{"t":"shutdown","reason":"ignition_off"|"head_unit_off"}`: sent right after a final full `status` when the car
+  leaves Ready or the head unit starts shutting down.
+- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (EV Routing absent or CarPlay down),
+  `not_ready`, `setting_off`, `rate_limited`, `bad_request` (unknown or malformed message), `store_failed`.
+  Condition ids are per phone: a phone can only stop its own requests.
 
 Heartbeat: the head unit sends something (`status` or `pong`) at least every **5 s**. Numen treats **15 s** of silence
 as the head unit gone and falls back to its adapters.
