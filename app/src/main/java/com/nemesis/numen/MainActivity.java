@@ -1,16 +1,26 @@
 package com.nemesis.numen;
 
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -18,42 +28,59 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The Numen screen on the head unit: the phones, the conditioning card, pairing (the QR for Numen to scan), and the
  * daemon's log. Every position is in design pixels on a 1920 x 720 screen and scaled to the real one. It talks only to
- * numen.ctl. With intent extra preview=home|pair|error-park|error-full|error-paused|log it shows fake data and never
- * touches the socket (the emulator's way to show the screens).
+ * numen.ctl. With intent extra preview=<screen> it shows fake data and never touches the socket. Screens: home,
+ * home-empty, home-off, remove-confirm, pair, paired, log, error-park, error-full, error-paused.
  */
 public final class MainActivity extends Activity {
     static final int DESIGN_W = 1920, DESIGN_H = 720;
-    static final long PAIR_MS = 120000, POLL_MS = 2000, PAIR_GRACE_MS = 3000;
+    static final long PAIR_MS = 120000, PAUSE_MS = 600000, POLL_MS = 2000, PAIR_GRACE_MS = 3000, LEASE_CAP_S = 1800;
+    static final int ROWS_Y = 244, ROW_H = 104, ROW_GAP = 10;
 
-    // Numen's Midnight palette (ui tokens in myIONIQ/Design/Palettes.swift)
-    static final int CANVAS = 0xFF0A0A0F, SURFACE = 0xFF1C1C22, SEPARATOR = 0xFF2C2C29, WHITE = 0xFFFFFFFF,
-            SECONDARY = 0xFF8E8E93, ACCENT = 0xFFE8E4DA, ON_ACCENT = 0xFF0A0A0F, GREEN = 0xFFA5E464,
-            POSITIVE = 0xFF56C07A, WARNING = 0xFFE0AA4C, CRITICAL = 0xFFE0655A, INFO = 0xFF8FB4D6;
+    // Numen's Midnight palette (ui tokens in myIONIQ/Design/Palettes.swift), and the climate / cooling accents
+    static final int CANVAS = 0xFF0A0A0F, SURFACE = 0xFF1C1C22, SUNKEN = 0xFF08080C, SEPARATOR = 0xFF2C2C29,
+            WHITE = 0xFFFFFFFF, SECONDARY = 0xFF8E8E93, ACCENT = 0xFFE8E4DA, POSITIVE = 0xFF56C07A,
+            WARNING = 0xFFE0AA4C, WARNING_WASH = 0xFF3A2D17, CRITICAL = 0xFFE0655A, CRITICAL_WASH = 0xFF3A201E,
+            CLIMATE = 0xFFE08A4C, CLIMATE_WASH = 0xFF2B211A, COOLING = 0xFF7AAEE6, SCRIM = 0xB3000000;
+
+    static final int KIND_OTHER = 0, KIND_PARK = 1, KIND_FULL = 2, KIND_PAUSED = 3;
 
     private float scale = 1f;
     private String preview;
     private String screen = "home";
+    private Typeface numbers;
     private FrameLayout root;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     // what the daemon last said
     private final List<Phone> phones = new ArrayList<Phone>();
     private boolean answered = true;
+    /** true after the first phone list from the daemon: until then nothing counts as a new phone */
+    private boolean listLoaded;
     private String cond = "STATE off - -1";
     private String sig = "";
+    private Integer packTemp;
 
-    // errors shown over the home screen, and the pairing in progress
+    // the remove confirmation, the errors, and the pairing in progress
+    private Phone pendingRemove;
     private String error, errorBody;
+    private int errorKind = KIND_OTHER;
+    private long pausedUntil;
+    private TextView errorTitle;
     private String qr;
     private long pairStarted;
     private boolean pairingOpen;
+    private String pairedName;
     private TextView countdown;
+    private Ring ring;
     private String logText = "";
+    private ScrollView logScroll;
 
     static final class Phone {
         final String id, name;
@@ -68,6 +95,42 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** the pairing countdown: a ring that drains as the time runs out */
+    static final class Ring extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+        private final float stroke;
+        private float frac = 1f;
+
+        Ring(Context c, float stroke) {
+            super(c);
+            this.stroke = stroke;
+        }
+
+        void setFraction(float f) {
+            frac = Math.max(0f, Math.min(1f, f));
+            invalidate();
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            oval.set(stroke / 2, stroke / 2, w - stroke / 2, h - stroke / 2);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(SEPARATOR);
+            c.drawOval(oval, paint);
+            if (frac > 0f) {
+                paint.setColor(ACCENT);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                c.drawArc(oval, -90, 360f * frac, false, paint);
+            }
+        }
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -78,6 +141,12 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        // Nunito Bold for the numbers (API 19 can't use res/font, so it is an asset; the licence is beside it)
+        try {
+            numbers = Typeface.createFromAsset(getAssets(), "fonts/NunitoBold.ttf");
+        } catch (RuntimeException e) {
+            numbers = Typeface.DEFAULT_BOLD;
+        }
         root = new FrameLayout(this);
         root.setBackgroundColor(CANVAS);
         setContentView(root);
@@ -98,27 +167,43 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /** fake data for the emulator: the screen named in the extra, with a list of phones and a conditioning card */
+    /** fake data for the emulator: the screen named in the extra */
     private void usePreview(String name) {
         long now = System.currentTimeMillis();
         phones.add(new Phone("preview-1", "Jacob's iPhone", now, true));
         phones.add(new Phone("preview-2", "Sam's iPhone", now - 2 * 3600000L, false));
         cond = "STATE active numen 540";
-        if (name.equals("pair")) {
+        packTemp = 24;
+        if (name.equals("home-empty")) {
+            phones.clear();
+        } else if (name.equals("home-off")) {
+            cond = "STATE off - -1";
+        } else if (name.equals("remove-confirm")) {
+            pendingRemove = phones.get(0);
+        } else if (name.equals("pair")) {
             qr = "numen://pair?v=1&car=AQIDBAUGBwgJCgsMDQ4PEA&p=AAAAAAAAAAA&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&name=IONIQ%206";
             pairStarted = now;
             pairingOpen = true;
             screen = "pair";
+        } else if (name.equals("paired")) {
+            screen = "paired";
+            pairedName = "Jacob's iPhone";
         } else if (name.equals("log")) {
             screen = "log";
             logText = fakeLog();
         } else if (name.equals("error-park")) {
             error = "Shift to P to pair a phone";
+            errorKind = KIND_PARK;
         } else if (name.equals("error-full")) {
+            phones.add(new Phone("preview-3", "Alex's iPhone", now - 86400000L, false));
+            phones.add(new Phone("preview-4", "Taylor's iPhone", now - 3 * 86400000L, false));
             error = "This car has 4 phones. Remove one first.";
+            errorKind = KIND_FULL;
         } else if (name.equals("error-paused")) {
-            error = "Pairing paused for 10 minutes";
+            error = "Pairing paused";
+            errorKind = KIND_PAUSED;
             errorBody = "Five pairings failed in a row.";
+            pausedUntil = now + (9 * 60 + 42) * 1000L;
         }
     }
 
@@ -133,7 +218,7 @@ public final class MainActivity extends Activity {
                 "12:00:01.301 I setup: car ready EV_RDY=44: raw 1",
                 "12:00:01.302 I setup: car setting EV_BATTERYCONDITIONING=94: raw 2",
                 "12:00:01.303 I setup: car indicator getBattCondIndSta: raw 0",
-                "12:00:01.304 I setup: car gear: not found (no call known yet)",
+                "12:00:01.304 W setup: car gear: not found (no call known yet)",
                 "12:00:04.010 I discovery: address found: 192.168.43.7",
                 "12:00:04.020 I link: connect 192.168.43.7: ok",
                 "12:00:04.031 I link: hello to 192.168.43.7, pairing closed",
@@ -141,7 +226,7 @@ public final class MainActivity extends Activity {
                 "12:00:04.090 I link: connected: Jacob's iPhone (q3Xa9b)",
                 "12:00:04.200 I link: subscribed: 7 groups, every 1000 ms",
                 "12:00:06.500 I cond: REQ now q3Xa9b: 38 km, 20 min, lease 600 s: OK",
-                "12:02:06.610 I cond: REL q3Xa9b (lease ran out): OK"};
+                "12:02:06.610 E cond: REL q3Xa9b (lease ran out): OK"};
         for (String l : lines) sb.append(l).append('\n');
         return sb.toString();
     }
@@ -160,7 +245,7 @@ public final class MainActivity extends Activity {
         }
     };
 
-    /** the countdown, once a second, and the end of pairing */
+    /** once a second: the pairing countdown and ring, the pause countdown, and the ends of both */
     private final Runnable tick = new Runnable() {
         public void run() {
             if (screen.equals("pair")) {
@@ -169,8 +254,17 @@ public final class MainActivity extends Activity {
                     screen = "home";
                     qr = null;
                     render();
-                } else if (countdown != null) {
-                    countdown.setText(clock(left));
+                } else {
+                    if (countdown != null) countdown.setText(clock(left));
+                    if (ring != null) ring.setFraction(left / (float) PAIR_MS);
+                }
+            }
+            if (errorTitle != null) {
+                long left = pausedLeft();
+                if (left <= 0) {
+                    dismissError();
+                } else {
+                    errorTitle.setText("Pairing paused. Try again in " + clock(left));
                 }
             }
             ui.postDelayed(tick, 1000);
@@ -199,11 +293,25 @@ public final class MainActivity extends Activity {
             public void run() {
                 answered = answering;
                 if (answering) {
+                    Set<String> before = new HashSet<String>();
+                    for (Phone p : phones) before.add(p.id);
+                    String added = null;
+                    if (listLoaded) for (Phone p : got) if (!before.contains(p.id)) added = p.name;
+                    listLoaded = true;
                     phones.clear();
                     phones.addAll(got);
+                    if (pendingRemove != null) {
+                        boolean still = false;
+                        for (Phone p : got) if (p.id.equals(pendingRemove.id)) still = true;
+                        if (!still) pendingRemove = null;
+                    }
                     cond = condNow;
                     pairingOpen = pairing;
-                    if (screen.equals("pair") && !pairingOpen && pairLeft() < PAIR_MS - PAIR_GRACE_MS) {
+                    if (added != null && screen.equals("pair")) {
+                        pairedName = added;
+                        screen = "paired";
+                        qr = null;
+                    } else if (screen.equals("pair") && !pairingOpen && pairLeft() < PAIR_MS - PAIR_GRACE_MS) {
                         screen = "home";
                         qr = null;
                     }
@@ -214,9 +322,11 @@ public final class MainActivity extends Activity {
     }
 
     private void renderIfChanged() {
+        if (screen.equals("log")) return; // the log is redrawn only by Refresh, so its scroll position stays
         StringBuilder s = new StringBuilder(screen).append('|').append(answered).append('|').append(cond).append('|');
         for (Phone p : phones) s.append(p.id).append(p.name).append(p.lastSeen / 60000).append(p.connected).append(';');
-        s.append(error).append('|').append(qr != null);
+        s.append(error).append('|').append(errorKind).append('|').append(qr != null).append('|');
+        s.append(pendingRemove == null ? "" : pendingRemove.id).append('|').append(pairedName);
         if (!s.toString().equals(sig)) {
             sig = s.toString();
             render();
@@ -267,14 +377,33 @@ public final class MainActivity extends Activity {
     }
 
     private void showError(String reply) {
-        if (reply.equals("ERR not_park")) error = "Shift to P to pair a phone";
-        else if (reply.equals("ERR full")) error = "This car has 4 phones. Remove one first.";
-        else if (reply.equals("ERR paused")) {
-            error = "Pairing paused for 10 minutes";
+        if (reply.equals("ERR not_park")) {
+            error = "Shift to P to pair a phone";
+            errorKind = KIND_PARK;
+            errorBody = null;
+        } else if (reply.equals("ERR full")) {
+            error = "This car has 4 phones. Remove one first.";
+            errorKind = KIND_FULL;
+            errorBody = null;
+        } else if (reply.equals("ERR paused")) {
+            error = "Pairing paused";
+            errorKind = KIND_PAUSED;
             errorBody = "Five pairings failed in a row.";
-        } else error = "Numen couldn't open pairing";
-        if (error != null && !reply.equals("ERR paused")) errorBody = null;
+            pausedUntil = System.currentTimeMillis() + PAUSE_MS;
+        } else {
+            error = "Numen couldn't open pairing";
+            errorKind = KIND_OTHER;
+            errorBody = null;
+        }
         screen = "home";
+    }
+
+    private void dismissError() {
+        error = null;
+        errorBody = null;
+        errorKind = KIND_OTHER;
+        errorTitle = null;
+        render();
     }
 
     private void cancelPair() {
@@ -342,10 +471,15 @@ public final class MainActivity extends Activity {
     private void render() {
         root.removeAllViews();
         countdown = null;
+        ring = null;
+        errorTitle = null;
+        logScroll = null;
         if (screen.equals("pair")) renderPair();
+        else if (screen.equals("paired")) renderPaired();
         else if (screen.equals("log")) renderLog();
         else renderHome();
-        if (error != null) renderError();
+        if (pendingRemove != null) renderRemove();
+        else if (error != null) renderError();
     }
 
     private int d(int v) {
@@ -372,6 +506,24 @@ public final class MainActivity extends Activity {
         place(v, x, y, w, h);
     }
 
+    /** the dimmed backdrop of a dialog: it takes the taps so nothing underneath gets them */
+    private void scrim() {
+        View v = new View(this);
+        v.setBackgroundColor(SCRIM);
+        v.setClickable(true);
+        place(v, 0, 0, DESIGN_W, DESIGN_H);
+    }
+
+    /** a rounded outline (a circle when the radius is half the side): the phone and clock glyphs */
+    private void outline(int x, int y, int w, int h, int color, int stroke, int radius) {
+        View v = new View(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(d(radius));
+        g.setStroke(d(stroke), color);
+        v.setBackground(g);
+        place(v, x, y, w, h);
+    }
+
     private TextView text(String s, int size, int color, boolean bold, int x, int y, int w, int h) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -384,54 +536,148 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    /** a pill-shaped button: its height is the radius; the whole pill is the touch target */
-    private TextView pill(String label, int x, int y, int w, int h, int bg, int fg, View.OnClickListener click) {
-        TextView t = text(label, 30, fg, true, x, y, w, h);
+    private TextView textCenter(String s, int size, int color, boolean bold, int x, int y, int w, int h) {
+        TextView t = text(s, size, color, bold, x, y, w, h);
         t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    /** a pill-shaped button: its height is the radius; the whole pill is the touch target (80 px or more) */
+    private TextView pill(String label, int x, int y, int w, int h, int bg, int fg, View.OnClickListener click) {
+        TextView t = textCenter(label, 30, fg, true, x, y, w, h);
         t.setBackground(rounded(bg, d(h) / 2f));
         t.setOnClickListener(click);
         return t;
     }
 
+    /** a status pill, not clickable */
+    private void badge(String label, int x, int y, int w, int h, int fg, int bg) {
+        TextView t = textCenter(label, 24, fg, true, x, y, w, h);
+        t.setBackground(rounded(bg, d(h) / 2f));
+    }
+
     private void renderHome() {
-        text("Numen", 60, WHITE, true, 64, 48, 600, 96);
-        if (!answered) text("Numen isn't answering", 26, SECONDARY, false, 260, 60, 600, 40);
-        pill("Pair New Phone", 1496, 48, 360, 96, ACCENT, ON_ACCENT, new View.OnClickListener() {
+        text("Numen", 60, WHITE, true, 64, 36, 600, 80);
+        Phone on = null;
+        for (Phone p : phones) if (p.connected) on = p;
+        String line;
+        int dot;
+        if (!answered) {
+            line = "IONIQ 6 · Numen isn't answering";
+            dot = SECONDARY;
+        } else if (on != null) {
+            line = "IONIQ 6 · " + on.name + " connected";
+            dot = POSITIVE;
+        } else {
+            line = "IONIQ 6 · No phone connected";
+            dot = SECONDARY;
+        }
+        box(64, 134, 16, 16, dot, 8);
+        text(line, 26, SECONDARY, false, 92, 122, 1000, 40);
+        pill("Setup Log", 1224, 44, 240, 88, SEPARATOR, WHITE, new View.OnClickListener() {
+            public void onClick(View v) {
+                openLog();
+            }
+        });
+        pill("Pair New Phone", 1484, 44, 372, 88, ACCENT, CANVAS, new View.OnClickListener() {
             public void onClick(View v) {
                 pairNew();
             }
         });
 
-        text("PHONES", 24, SECONDARY, true, 64, 190, 600, 40);
+        text("PHONES", 24, SECONDARY, true, 64, 196, 600, 36);
         if (phones.isEmpty()) {
-            text("No phones yet", 36, WHITE, false, 64, 250, 1040, 60);
+            renderEmptyPhones();
         }
         for (int i = 0; i < phones.size() && i < 4; i++) {
             final Phone p = phones.get(i);
-            int y = 250 + i * 110;
-            box(64, y, 1040, 100, SURFACE, 24);
-            text(p.name, 34, WHITE, true, 104, y + 14, 760, 44);
-            if (p.connected) text("Connected now", 26, POSITIVE, false, 104, y + 54, 700, 32);
-            else text("Last seen " + ago(p.lastSeen), 26, SECONDARY, false, 104, y + 54, 700, 32);
-            pill("Remove", 912, y + 10, 168, 80, SEPARATOR, CRITICAL, new View.OnClickListener() {
+            int y = ROWS_Y + i * (ROW_H + ROW_GAP);
+            box(64, y, 1040, ROW_H, SURFACE, 24);
+            box(88, y + 24, 56, 56, SUNKEN, 14);
+            outline(105, y + 33, 22, 38, SECONDARY, 3, 6);
+            text(p.name, 30, WHITE, true, 168, y + 14, 680, 40);
+            box(168, y + 66, 12, 12, p.connected ? POSITIVE : SECONDARY, 6);
+            if (p.connected) text("Connected now", 24, POSITIVE, false, 188, y + 54, 600, 36);
+            else text("Last seen " + ago(p.lastSeen), 24, SECONDARY, false, 188, y + 54, 600, 36);
+            TextView remove = textCenter("Remove", 26, SECONDARY, false, 880, y + 12, 200, 80);
+            remove.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    remove(p);
+                    pendingRemove = p;
+                    render();
                 }
             });
         }
 
-        text("CONDITIONING", 24, SECONDARY, true, 1136, 190, 600, 40);
-        box(1136, 250, 720, 300, SURFACE, 28);
-        String[] c = parseCond();
-        text(stateTitle(c[0]), 46, WHITE, true, 1176, 282, 640, 64);
-        text(sourceTitle(c[1]), 28, SECONDARY, false, 1176, 350, 640, 40);
-        if (c[2] != null) text(leftTitle(c[2]), 60, GREEN, true, 1176, 402, 640, 72);
-        if (preview != null) text("Pack 24 °C", 28, INFO, false, 1176, 490, 640, 40);
-        pill("View Log", 1456, 572, 400, 88, SEPARATOR, WHITE, new View.OnClickListener() {
+        renderConditioning();
+    }
+
+    private void renderEmptyPhones() {
+        box(64, ROWS_Y, 1040, 446, SURFACE, 28);
+        outline(554, ROWS_Y + 64, 60, 96, SECONDARY, 5, 14);
+        textCenter("No phones yet", 36, WHITE, true, 64, 420, 1040, 50);
+        textCenter("Pair Numen on your iPhone to see conditioning and battery here.", 26, SECONDARY, false, 120, 476, 928, 40);
+        pill("Pair New Phone", 394, 560, 380, 88, ACCENT, CANVAS, new View.OnClickListener() {
             public void onClick(View v) {
-                openLog();
+                pairNew();
             }
         });
+    }
+
+    /** the conditioning card: a status pill, the minutes left in a rounded numeral, the lease bar, and the source */
+    private void renderConditioning() {
+        text("CONDITIONING", 24, SECONDARY, true, 1136, 196, 500, 36);
+        box(1136, ROWS_Y, 500, 446, SURFACE, 28);
+        String[] c = parseCond();
+        String state = c[0];
+        boolean off = state.equals("off");
+        String label;
+        int fg, bg;
+        if (state.equals("active")) {
+            label = "Warming";
+            fg = CLIMATE;
+            bg = CLIMATE_WASH;
+        } else if (state.equals("requested")) {
+            label = "Starting";
+            fg = CLIMATE;
+            bg = CLIMATE_WASH;
+        } else if (state.equals("waiting")) {
+            label = "Waiting for the car";
+            fg = WARNING;
+            bg = WARNING_WASH;
+        } else if (state.equals("timed_out")) {
+            label = "Didn't start";
+            fg = CRITICAL;
+            bg = CRITICAL_WASH;
+        } else if (state.equals("ended")) {
+            label = "Car stopped it";
+            fg = CRITICAL;
+            bg = CRITICAL_WASH;
+        } else {
+            label = "Off";
+            fg = SECONDARY;
+            bg = SEPARATOR;
+        }
+        badge(label, 1176, 276, 56 + 14 * label.length(), 56, fg, bg);
+        if (off) {
+            textCenter("Numen or Apple Maps can start it.", 26, SECONDARY, false, 1176, 360, 420, 80);
+        } else {
+            if (c[2] != null) {
+                int nw = 92 * c[2].length() + 8;
+                TextView number = text(c[2], 150, WHITE, false, 1170, 334, nw, 170);
+                number.setTypeface(numbers);
+                text("min left", 30, SECONDARY, false, 1176 + nw, 434, 240, 44);
+                long secs = Long.parseLong(c[3]);
+                int fill = (int) Math.max(10, Math.min(420, 420 * secs / LEASE_CAP_S));
+                box(1176, 544, 420, 10, SEPARATOR, 5);
+                box(1176, 544, fill, 10, CLIMATE, 5);
+            }
+            text(sourceTitle(c[1]), 26, SECONDARY, false, 1176, 580, 420, 40);
+        }
+        if (packTemp != null) {
+            box(1656, ROWS_Y, 200, 446, SURFACE, 28);
+            text("PACK", 22, SECONDARY, true, 1680, 276, 152, 32);
+            text(packTemp + " °C", 44, packTemp < 15 ? COOLING : WHITE, true, 1680, 330, 152, 60);
+        }
     }
 
     private void renderPair() {
@@ -440,87 +686,211 @@ public final class MainActivity extends Activity {
             QrView q = new QrView(this, qr);
             place(q, 144, 144, 440, 440);
         }
-        text("Pair a phone", 60, WHITE, true, 760, 150, 1000, 80);
-        text("Scan with Numen on your iPhone", 34, SECONDARY, false, 760, 240, 1000, 48);
-        countdown = text(clock(pairLeft()), 128, WHITE, true, 760, 320, 600, 150);
-        pill("Cancel", 760, 520, 320, 96, SEPARATOR, WHITE, new View.OnClickListener() {
+        text("Pair a Phone", 60, WHITE, true, 760, 120, 1000, 80);
+        String[] steps = {"Open Numen on your iPhone", "Settings › Head Unit › Connect", "Point the camera at this code"};
+        for (int i = 0; i < steps.length; i++) {
+            int y = 230 + i * 70;
+            TextView n = textCenter(String.valueOf(i + 1), 24, CANVAS, true, 760, y, 44, 44);
+            n.setBackground(rounded(ACCENT, d(22)));
+            text(steps[i], 30, WHITE, false, 824, y, 1000, 44);
+        }
+        ring = new Ring(this, d(8));
+        place(ring, 760, 460, 120, 120);
+        long left = pairLeft();
+        countdown = textCenter(clock(left), 36, WHITE, true, 760, 460, 120, 120);
+        ring.setFraction(left / (float) PAIR_MS);
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        spinner.getIndeterminateDrawable().setColorFilter(ACCENT, PorterDuff.Mode.SRC_IN);
+        place(spinner, 920, 496, 48, 48);
+        text("Waiting for your iPhone…", 28, SECONDARY, false, 990, 492, 700, 56);
+        pill("Cancel", 760, 604, 320, 96, SEPARATOR, WHITE, new View.OnClickListener() {
             public void onClick(View v) {
                 cancelPair();
             }
         });
     }
 
+    /** the success screen: a check in a positive circle, the name, and Done */
+    private void renderPaired() {
+        box(860, 130, 200, 200, POSITIVE, 100);
+        check(927, 250, 50, 45);
+        check(980, 232, 100, -45);
+        textCenter((pairedName == null ? "Your iPhone" : pairedName) + " is paired", 56, WHITE, true, 160, 370, 1600, 80);
+        pill("Done", 810, 490, 300, 96, ACCENT, CANVAS, new View.OnClickListener() {
+            public void onClick(View v) {
+                pairedName = null;
+                screen = "home";
+                render();
+            }
+        });
+    }
+
+    /** one stroke of the check mark, centred on (mx, my), rotated by angle degrees */
+    private void check(int mx, int my, int len, int angle) {
+        View v = new View(this);
+        v.setBackground(rounded(CANVAS, d(12)));
+        place(v, mx - len / 2, my - 12, len, 24);
+        v.setRotation(angle);
+    }
+
     private void renderLog() {
-        text("Log", 60, WHITE, true, 64, 48, 600, 96);
-        pill("Refresh", 1296, 48, 260, 96, SEPARATOR, WHITE, new View.OnClickListener() {
+        text("Log", 60, WHITE, true, 64, 36, 160, 80);
+        int lines = countLines(logText);
+        text(lines + (lines == 1 ? " line" : " lines"), 26, SECONDARY, false, 210, 56, 400, 48);
+        pill("Refresh", 1296, 44, 260, 88, SEPARATOR, WHITE, new View.OnClickListener() {
             public void onClick(View v) {
                 if (preview == null) refreshLog();
                 else render();
             }
         });
-        pill("Back", 1576, 48, 280, 96, SEPARATOR, WHITE, new View.OnClickListener() {
+        pill("Back", 1576, 44, 280, 88, SEPARATOR, WHITE, new View.OnClickListener() {
             public void onClick(View v) {
                 screen = "home";
                 render();
             }
         });
-        box(64, 176, 1792, 500, SURFACE, 24);
-        ScrollView scroll = new ScrollView(this);
+        box(64, 160, 1792, 530, SURFACE, 24);
+        logScroll = new ScrollView(this);
         TextView t = new TextView(this);
-        t.setText(logText.length() == 0 ? "No lines yet" : logText);
+        t.setText(colored(logText));
         t.setTypeface(Typeface.MONOSPACE);
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(20));
         t.setTextColor(WHITE);
         t.setIncludeFontPadding(false);
-        t.setPadding(d(28), d(24), d(28), d(24));
-        scroll.addView(t);
-        place(scroll, 64, 176, 1792, 500);
-    }
-
-    /** the error card over a dimmed screen: the message, one short line if there is one, and an OK; sized to its content */
-    private void renderError() {
-        int pad = 48, w = 1000, titleH = 60, bodyH = 44, gap = 12, btnH = 96, btnW = 240;
-        int h = pad + titleH + (errorBody != null ? gap + bodyH : 0) + 32 + btnH + pad;
-        int x = (DESIGN_W - w) / 2, y = (DESIGN_H - h) / 2;
-        box(0, 0, DESIGN_W, DESIGN_H, 0xB3000000, 0);
-        box(x, y, w, h, SURFACE, 28);
-        text(error, 46, WHITE, true, x + pad, y + pad, w - 2 * pad, titleH);
-        if (errorBody != null) text(errorBody, 30, SECONDARY, false, x + pad, y + pad + titleH + gap, w - 2 * pad, bodyH);
-        pill("OK", x + w - pad - btnW, y + h - pad - btnH, btnW, btnH, ACCENT, ON_ACCENT, new View.OnClickListener() {
-            public void onClick(View v) {
-                error = null;
-                errorBody = null;
-                render();
+        t.setPadding(d(24), d(20), d(24), d(20));
+        logScroll.addView(t);
+        place(logScroll, 88, 176, 1744, 498);
+        logScroll.post(new Runnable() {
+            public void run() {
+                if (logScroll != null) logScroll.fullScroll(View.FOCUS_DOWN);
             }
         });
     }
 
+    /** the log with its level letter coloured: I secondary, W warning, E critical */
+    private CharSequence colored(String s) {
+        if (s.length() == 0) return "No lines yet";
+        SpannableStringBuilder b = new SpannableStringBuilder(s);
+        int pos = 0;
+        for (String l : s.split("\n")) {
+            if (l.length() > 13) {
+                char lv = l.charAt(13);
+                int color = lv == 'E' ? CRITICAL : lv == 'W' ? WARNING : lv == 'I' ? SECONDARY : WHITE;
+                b.setSpan(new ForegroundColorSpan(color), pos + 13, pos + 14, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                b.setSpan(new StyleSpan(Typeface.BOLD), pos + 13, pos + 14, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            pos += l.length() + 1;
+        }
+        return b;
+    }
+
+    private static int countLines(String s) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) == '\n') n++;
+        if (s.length() > 0 && s.charAt(s.length() - 1) != '\n') n++;
+        return n;
+    }
+
+    /** the remove confirmation over the dimmed screen */
+    private void renderRemove() {
+        final Phone p = pendingRemove;
+        int w = 900, h = 324, x = (DESIGN_W - w) / 2, y = (DESIGN_H - h) / 2;
+        scrim();
+        box(x, y, w, h, SURFACE, 28);
+        text("Remove " + p.name + "?", 40, WHITE, true, x + 48, y + 48, w - 96, 52);
+        text("It can't start conditioning until you pair it again.", 28, SECONDARY, false, x + 48, y + 116, w - 96, 40);
+        pill("Cancel", x + 48, y + h - 48 - 88, 240, 88, SEPARATOR, WHITE, new View.OnClickListener() {
+            public void onClick(View v) {
+                pendingRemove = null;
+                render();
+            }
+        });
+        pill("Remove", x + w - 48 - 240, y + h - 48 - 88, 240, 88, CRITICAL_WASH, CRITICAL, new View.OnClickListener() {
+            public void onClick(View v) {
+                pendingRemove = null;
+                remove(p);
+            }
+        });
+    }
+
+    /** the error card over the dimmed screen: an icon, the message, an optional line, the phones (when full), and OK */
+    private void renderError() {
+        int pad = 48, w = 1200, iconS = 72, textX = pad + iconS + 32, textW = w - textX - pad;
+        boolean full = errorKind == KIND_FULL;
+        final int n = full ? Math.min(4, phones.size()) : 0;
+        int bodyH = errorBody != null ? 56 : 0;
+        int rowsH = n > 0 ? 24 + n * 80 + (n - 1) * 8 : 0;
+        int btnH = 88;
+        int h = pad + iconS + bodyH + rowsH + 24 + btnH + pad;
+        int x = (DESIGN_W - w) / 2, y = (DESIGN_H - h) / 2;
+        scrim();
+        box(x, y, w, h, SURFACE, 28);
+        int hy = y + pad;
+        icon(errorKind, x + pad, hy);
+        String title = errorKind == KIND_PAUSED ? "Pairing paused. Try again in " + clock(pausedLeft()) : error;
+        TextView t = text(title, 40, WHITE, true, x + textX, hy, textW, iconS);
+        if (errorKind == KIND_PAUSED) errorTitle = t;
+        int by = hy + iconS;
+        if (errorBody != null) {
+            text(errorBody, 28, SECONDARY, false, x + textX, by + 12, textW, 40);
+            by += bodyH;
+        }
+        if (n > 0) {
+            by += 24;
+            for (int i = 0; i < n; i++) {
+                final Phone p = phones.get(i);
+                int ry = by + i * 88;
+                text(p.name, 28, WHITE, true, x + pad + 24, ry + 20, 600, 40);
+                pill("Remove", x + w - pad - 24 - 200, ry, 200, 80, CRITICAL_WASH, CRITICAL, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dismissError();
+                        remove(p);
+                    }
+                });
+            }
+        }
+        pill("OK", x + w - pad - 240, y + h - pad - btnH, 240, btnH, ACCENT, CANVAS, new View.OnClickListener() {
+            public void onClick(View v) {
+                dismissError();
+            }
+        });
+    }
+
+    /** the error's icon in a 72 px rounded square: P, a phone, a clock, or ! */
+    private void icon(int kind, int x, int y) {
+        box(x, y, 72, 72, WARNING_WASH, 20);
+        if (kind == KIND_PARK) {
+            textCenter("P", 44, WARNING, true, x, y, 72, 72);
+        } else if (kind == KIND_FULL) {
+            outline(x + 21, y + 14, 30, 44, WARNING, 4, 7);
+        } else if (kind == KIND_PAUSED) {
+            outline(x + 14, y + 14, 44, 44, WARNING, 4, 22);
+            box(x + 34, y + 24, 4, 16, WARNING, 2);
+            box(x + 34, y + 34, 14, 4, WARNING, 2);
+        } else {
+            textCenter("!", 44, WARNING, true, x, y, 72, 72);
+        }
+    }
+
     // ---- text ----------------------------------------------------------------------------------------------------
 
-    /** the conditioning line: state, source, minutes left (null when not known) */
+    /** the conditioning line: state, source, minutes left (null when not known), seconds left */
     private String[] parseCond() {
         String[] f = cond.split(" ");
         String state = f.length == 4 ? f[1] : "off";
         String source = f.length == 4 ? f[2] : "-";
-        String left = null;
+        String left = null, secs = "0";
         if (f.length == 4 && !f[3].equals("-1")) {
             try {
                 long s = Long.parseLong(f[3]);
                 left = String.valueOf(Math.max(1, (s + 59) / 60));
+                secs = String.valueOf(s);
             } catch (NumberFormatException e) {
                 left = null;
             }
         }
-        return new String[]{state, source, left};
-    }
-
-    private static String stateTitle(String state) {
-        if (state.equals("waiting")) return "Waiting for the car";
-        if (state.equals("requested")) return "Starting";
-        if (state.equals("active")) return "Warming the battery";
-        if (state.equals("timed_out")) return "The car didn't start";
-        if (state.equals("ended")) return "Stopped by the car";
-        return "Not conditioning";
+        return new String[]{state, source, left, secs};
     }
 
     private static String sourceTitle(String source) {
@@ -530,13 +900,13 @@ public final class MainActivity extends Activity {
         return "";
     }
 
-    private static String leftTitle(String minutes) {
-        return minutes + " min left";
+    private long pairLeft() {
+        if (preview != null && pairStarted == 0) return PAIR_MS;
+        return Math.max(0, pairStarted + PAIR_MS - System.currentTimeMillis());
     }
 
-    private long pairLeft() {
-        if (preview != null) return PAIR_MS;
-        return Math.max(0, pairStarted + PAIR_MS - System.currentTimeMillis());
+    private long pausedLeft() {
+        return Math.max(0, pausedUntil - System.currentTimeMillis());
     }
 
     static String clock(long ms) {

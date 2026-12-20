@@ -26,7 +26,7 @@ MANIFEST=src/main/AndroidManifest.xml
 
 "$BT/aapt2" compile --dir src/main/res -o $W/res/
 "$BT/aapt2" link -o $W/unsigned.apk -I "$PLATFORM" \
-  --manifest "$MANIFEST" \
+  --manifest "$MANIFEST" -A src/main/assets \
   --min-sdk-version 19 --target-sdk-version "$TARGET" ${DEBUGGABLE:+--debug-mode} \
   --java $W/gen $W/res/*.flat
 
