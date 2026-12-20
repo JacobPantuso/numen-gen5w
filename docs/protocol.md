@@ -73,7 +73,7 @@ Phone → head unit:
   id again. `charger`: the package counts `etaSec` down itself. Sending a new id replaces the phone's previous request
   without stopping conditioning in between. After the car ends or times out a request, that id is not started again;
   the phone must send a new id.
-  `etaSec` and `distanceM` may be omitted. Defaults (to be checked on the car): `now` → time = lease minutes,
+  `distanceM` may be omitted; `etaSec` may be omitted for `now` only (`charger` without it → `bad_request`). Defaults (to be checked on the car): `now` → time = lease minutes,
   distance = that many km (about 60 km/h); `charger` without `distanceM` → distance = ETA minutes in km.
 - `{"t":"condition_stop","id":"<uuid>"}`
 - `{"t":"unpair"}` → the head unit forgets this phone and closes.
@@ -92,8 +92,10 @@ Head unit → phone:
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`
 - `{"t":"shutdown","reason":"ignition_off"|"head_unit_off"}`: sent right after a final full `status` when the car
-  leaves Ready or the head unit starts shutting down.
-- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (EV Routing absent or CarPlay down),
+  leaves Ready or the head unit starts shutting down. `head_unit_off` is best effort (the unit may power off first);
+  the phone must not rely on it. When the car leaves Ready the head unit releases all of that phone's requests.
+- Rate limit: at most 6 `condition` / `condition_stop` per phone per minute; more → `rate_limited`.
+- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (EV Routing's socket absent; on a car also projecting Android Auto, conditioning may still be refused by the car),
   `not_ready`, `setting_off`, `rate_limited`, `bad_request` (unknown or malformed message), `store_failed`.
   Condition ids are per phone: a phone can only stop its own requests.
 
