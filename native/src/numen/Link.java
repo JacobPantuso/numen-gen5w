@@ -99,6 +99,13 @@ final class Link {
             k = open.s;
             repair = true;
         } else {
+            if (open == null && pairing != null) {
+                // the QR was open at hello and has ended since: say so, and it is not a failed auth
+                String why = hub.paused() ? "pair_paused" : "pair_expired";
+                Log.w("pair", "auth from " + peer + " after the QR ended: " + why + " (phone " + Hub.shortId(id) + ")");
+                error(out, why, null);
+                return;
+            }
             hub.authFailed("bad mac from a stored phone");
             return;
         }
@@ -262,6 +269,9 @@ final class Link {
         private long minInterval = 1000, lastStatusAt, lastSent, summaryAt;
         private int statusCount;
         private Charge charge;
+        // when each request id's REQ was last logged: a charger's renewals are logged once a minute, per id (renewals
+        // arrive as new Charge objects from the phone, so the state lives here)
+        private final Map<String, Long> reqLoggedAt = new LinkedHashMap<String, Long>();
 
         private final Socket sock;
 
@@ -406,7 +416,8 @@ final class Link {
                 Snap s = snap;
                 if (s.ready == 1) wasReady = true;
                 if (wasReady && s.ready == 0) {
-                    Log.i("link", "car left Ready: shutdown ignition_off");
+                    releaseCharge("car left Ready");
+                    Log.i("link", "car left Ready: conditioning released, shutdown ignition_off");
                     endWith("ignition_off");
                     endReason = "car left Ready";
                     return;
@@ -440,19 +451,27 @@ final class Link {
             Object t = o.get("t");
             if ("subscribe".equals(t)) {
                 subscribed = true;
-                last.clear();
+                synchronized (this) {
+                    last.clear();
+                }
                 lastStatusAt = 0;
                 fields = fieldList(o.get("fields"));
                 Object mi = o.get("minIntervalMs");
                 if (mi instanceof Number) minInterval = Math.max(200, Math.min(60000, ((Number) mi).longValue()));
                 Log.i("link", "subscribed: " + fields.length + " groups, every " + minInterval + " ms");
                 status(now, false, snap);
-            } else if ("condition".equals(t)) {
-                condition(o, now);
-            } else if ("condition_stop".equals(t)) {
+            } else if ("condition".equals(t) || "condition_stop".equals(t)) {
                 String id = o.get("id") instanceof String ? (String) o.get("id") : null;
-                if (!validId(id)) error("bad_request", null, now);
-                else if (charge != null && charge.id.equals(id)) releaseCharge("stopped by the phone");
+                if (!hub.allowCondition(phone.id, now)) {
+                    Log.w("cond", "rate limited: more than " + Hub.RATE_MAX + " condition messages in a minute");
+                    error("rate_limited", validId(id) ? id : null, now);
+                } else if ("condition".equals(t)) {
+                    condition(o, now);
+                } else if (!validId(id)) {
+                    error("bad_request", null, now);
+                } else if (charge != null && charge.id.equals(id)) {
+                    releaseCharge("stopped by the phone");
+                }
             } else if ("unpair".equals(t)) {
                 hub.forget(phone);
                 return false;
@@ -533,8 +552,13 @@ final class Link {
             }
             c.sentAt = now;
             boolean ok = "OK".equals(reply);
-            Log.i("cond", "REQ " + c.mode + " " + Hub.shortId(c.id) + ": " + km + " km, " + min + " min, lease " + lease
-                    + " s: " + reply);
+            // a charger's renewals every few seconds are logged once a minute; the first REQ of an id is always logged
+            Long at = reqLoggedAt.get(c.id);
+            if (at == null || !"charger".equals(c.mode) || now - at >= MINUTE_MS) {
+                reqLoggedAt.put(c.id, now);
+                Log.i("cond", "REQ " + c.mode + " " + Hub.shortId(c.id) + ": " + km + " km, " + min + " min, lease " + lease
+                        + " s: " + reply);
+            }
             return ok ? null : "condition_unavailable";
         }
 
@@ -563,6 +587,7 @@ final class Link {
             if (charge == null) return;
             Charge c = charge;
             charge = null;
+            reqLoggedAt.remove(c.id);
             String reply;
             try {
                 reply = hub.cond.release(c.key);
@@ -595,7 +620,7 @@ final class Link {
          * The keys changed since the last status (after a subscription every key is sent). fin sends every key and
          * ignores the interval, as the final status before a shutdown.
          */
-        private void status(long now, boolean fin, Snap s) throws IOException {
+        private synchronized void status(long now, boolean fin, Snap s) throws IOException {
             Map<String, Object> all = statusValues(s);
             Map<String, Object> changed = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, Object> e : all.entrySet()) {

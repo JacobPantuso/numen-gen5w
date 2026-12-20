@@ -28,6 +28,10 @@ final class Hub {
     private final List<Link.Session> sessions = new ArrayList<Link.Session>();
     private int opened, closed, expired, failed;
     private boolean closing;
+    /** when each phone's recent condition messages came in (the rate limit) */
+    private final Map<String, List<Long>> conditionTimes = new HashMap<String, List<Long>>();
+    static final int RATE_MAX = 6;
+    static final long RATE_MS = 60000;
 
     /** an open pairing: the id (8 bytes, in the QR), the secret s (in the QR) and when the QR stops being valid */
     static final class Pairing {
@@ -224,6 +228,24 @@ final class Hub {
         } catch (IOException e) {
             return "ERR " + Log.describe(e);
         }
+    }
+
+    /**
+     * The rate limit: at most RATE_MAX condition / condition_stop messages per phone in RATE_MS. A message over it is
+     * refused with rate_limited; the refused one is not counted.
+     */
+    synchronized boolean allowCondition(String phoneId, long now) {
+        List<Long> times = conditionTimes.get(phoneId);
+        if (times == null) {
+            times = new ArrayList<Long>();
+            conditionTimes.put(phoneId, times);
+        }
+        for (java.util.Iterator<Long> it = times.iterator(); it.hasNext();) {
+            if (now - it.next() >= RATE_MS) it.remove();
+        }
+        if (times.size() >= RATE_MAX) return false;
+        times.add(now);
+        return true;
     }
 
     /** counts for the control socket's STATE line */

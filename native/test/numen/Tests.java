@@ -44,6 +44,10 @@ public final class Tests {
         repairWhilePairing();
         repairRejectedWhenClosed();
         fullStoreNoPairing();
+        pairExpiredStoredNotCounted();
+        rateLimit();
+        readyFalseReleases();
+        chargerRenewalsLoggedOncePerMinute();
         badHandshakes();
         unknownPhone();
         authLockout();
@@ -761,6 +765,126 @@ public final class Tests {
         check("re-pair: pairing is single use", hub.pairing() == null);
         toHu.out.close();
         t.join(5000);
+    }
+
+    /** a stored phone's auth, after its link was started: the connection's own helper for the tests below */
+    static Wire.Session connectStoredPhone(Hub hub, byte[] phoneId, byte[] L, Pipe toPhone, Pipe toHu, Thread[] t) throws Exception {
+        t[0] = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "p", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(toPhone.in);
+        return new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+    }
+
+    /** review: the QR ends between hello and auth: pair_expired is sent (not a silent close) and it is not a failed auth */
+    static void pairExpiredStoredNotCounted() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "old", L, T));
+        String qr = hub.openPairing();
+        byte[] s = Base64.decode(query(qr.substring(qr.indexOf('?') + 1)).get("s"));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread t = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(toPhone.in);
+        hub.cancelPairing();
+        String before = hub.counts();
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "old", "mac", b64(Crypto.phoneAuthMac(s, nc, np))));
+        Map<String, Object> reply = read(toPhone.in);
+        check("QR ended between hello and auth: pair_expired, not a silent close: " + reply,
+                "error".equals(reply.get("t")) && "pair_expired".equals(reply.get("code")));
+        check("and it is not counted as a failed auth: " + before + " -> " + hub.counts(), hub.counts().equals(before));
+        t.join(5000);
+        check("the link closes after the error", !t.isAlive());
+    }
+
+    /** the rate limit: six condition / condition_stop messages a phone a minute; the seventh is rate_limited; a minute later it is back */
+    static void rateLimit() throws Exception {
+        File dir = newDir();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, new FakeCar(), cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread[] t = new Thread[1];
+        Wire.Session ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        for (int i = 0; i < 6; i++) {
+            sendS(ses, toHu.out, map("t", "condition", "id", "rl" + i, "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        }
+        sendS(ses, toHu.out, map("t", "condition", "id", "rl6", "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        Map<String, Object> e = readUntil(ses, toPhone, "error", null, null);
+        check("the seventh condition in a minute: rate_limited with its id: " + e, "rate_limited".equals(e.get("code"))
+                && "rl6".equals(e.get("id")));
+        settle();
+        check("the six allowed were requested, the refused one was not: " + cond.calls,
+                hasCall(cond.calls, "REQ", "rl0") && hasCall(cond.calls, "REQ", "rl5") && !hasCall(cond.calls, "REQ", "rl6"));
+        sendS(ses, toHu.out, map("t", "condition_stop", "id", "rl0"));
+        Map<String, Object> stopped = readUntil(ses, toPhone, "error", null, null);
+        check("condition_stop counts too: rate_limited while the minute is full: " + stopped,
+                "rate_limited".equals(stopped.get("code")));
+        advance(ses, toPhone, toHu, 60000);
+        sendS(ses, toHu.out, map("t", "condition", "id", "rl7", "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        settle();
+        check("a minute later the phone may send again: " + cond.calls, hasCall(cond.calls, "REQ", "rl7"));
+        toHu.out.close();
+        t[0].join(5000);
+    }
+
+    /** review: the car leaves Ready: the phone's request is released first, then the shutdown with ignition_off */
+    static void readyFalseReleases() throws Exception {
+        File dir = newDir();
+        FakeCar car = new FakeCar();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, car, cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread[] t = new Thread[1];
+        Wire.Session ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "condition", "id", "rf1", "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        settle();
+        Thread.sleep(1500);   // the car's poll (1 s) has seen READY
+        check("the request is on the car: " + cond.calls, hasCall(cond.calls, "REQ", "rf1"));
+        car.ready = 0;
+        Map<String, Object> bye = readUntil(ses, toPhone, "shutdown", null, null);
+        check("car left Ready: shutdown ignition_off", "ignition_off".equals(bye.get("reason")));
+        t[0].join(5000);
+        check("car left Ready: the phone's request was released: " + cond.calls, hasCall(cond.calls, "REL", "rf1"));
+        check("and the release comes after the REQ", indexOfCall(cond.calls, "REL", "rf1") > indexOfCall(cond.calls, "REQ", "rf1"));
+    }
+
+    /** review: a charger's renewals (every 5 s) are logged once a minute; every renewal is still sent */
+    static void chargerRenewalsLoggedOncePerMinute() throws Exception {
+        File dir = newDir();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, new FakeCar(), cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread[] t = new Thread[1];
+        Wire.Session ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "condition", "id", "logrq", "mode", "charger", "etaSec", 3000, "distanceM", 30000, "leaseSec", 1800));
+        settle();
+        for (int i = 0; i < 3; i++) {   // the phone's own renewals of the same id, at once: logged with the first only
+            sendS(ses, toHu.out, map("t", "condition", "id", "logrq", "mode", "charger", "etaSec", 3000, "distanceM", 30000, "leaseSec", 1800));
+            settle();
+        }
+        advance(ses, toPhone, toHu, 180000);
+        int sent = countCalls(cond.calls, "REQ", "logrq");
+        int logged = 0;
+        for (String line : Log.tail(5000).split("\n")) if (line.contains("REQ charger " + Hub.shortId("logrq"))) logged++;
+        check("charger renewals are sent: " + sent, sent >= 20);
+        check("and logged at most once a minute (3 minutes: at most 4 lines): " + logged, logged >= 1 && logged <= 4);
+        toHu.out.close();
+        t[0].join(5000);
     }
 
     /** with four phones stored, pairing cannot open at all, so a re-pair never needs a fifth slot */

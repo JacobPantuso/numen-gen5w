@@ -43,3 +43,8 @@ javac -source 7 -target 7 -Xlint:-options -encoding UTF-8 \
   --out "build/$OUT" $W/aligned.apk
 "$BT/apksigner" verify "build/$OUT"
 ls -l "build/$OUT"
+# the shipping build (API 19, no debug flag) is what NEMESIS.data's [app.1] packages: app/Numen.apk. The emulator copy never is.
+if [ -z "${DEBUGGABLE:-}" ] && [ "$TARGET" = "19" ]; then
+  cp "build/$OUT" Numen.apk
+  echo "copied build/$OUT to app/Numen.apk"
+fi

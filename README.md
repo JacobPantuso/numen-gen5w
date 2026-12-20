@@ -9,7 +9,7 @@ inputs and the outputs of this code, for the iOS side to check against.
 | `native/test/numen/` | `Tests` (desktop JVM: primitives, RFC vectors, framing, pairing and reconnect against a fake phone, lockout, store, control) and `Vectors` (writes `docs/test-vectors.json`) |
 | `native/src/numen/Log.java` | The log: one line per event to logcat (tag `Numen`) and `/data/nemesis/numen/numen.log`, rotated to `numen.log.1` at 512 KB |
 | `native/build.sh` | Builds `bin/numen.jar` (dex, API 19) with javac `--release 7` and d8 |
-| `native/test.sh` | Runs the tests on this machine (115 checks) and rewrites `docs/test-vectors.json` |
+| `native/test.sh` | Runs the tests on this machine (154 checks) and rewrites `docs/test-vectors.json` |
 | `svc/numen.sh` | The service (toolbox only): `CLASSPATH=bin/numen.jar app_process /system/bin numen.Daemon run` |
 | `scripts/post.sh` | Creates `/data/nemesis/numen` (mode 700) |
 | `app/` | The Numen screen (Android, API 19, Java 7 level): `app/build.sh`, sources, `app/build/` (not committed) |

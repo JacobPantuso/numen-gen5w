@@ -14,9 +14,7 @@ import java.io.OutputStream;
  */
 final class CtlSocket {
     static final String NAME = "numen.ctl", APP = "com.nemesis.numen", PACKAGES = "/data/system/packages.list";
-    /** the app uid last accepted; -1 until a connection from it. Guarded by admit(). */
-    private static int appUid = -1;
-    /** the last uid logged as accepted, so each change is logged once */
+    /** the uid last logged as accepted, so each change is logged once */
     private static int loggedUid = -2;
 
     private CtlSocket() {}
@@ -28,16 +26,12 @@ final class CtlSocket {
     }
 
     /**
-     * The check for one connection, run on the connection's thread. Root and system pass with no file read. The app's
-     * uid is cached; an unknown uid re-reads packages.list (the APK may have been installed after the daemon started).
-     * Logs each accepted uid once and every refusal.
+     * The check for one connection, run on the connection's thread. Root and system pass with no file read. Any other
+     * uid is looked up in packages.list on every connection (the app may be installed or reinstalled after the daemon
+     * started, so nothing is cached). Logs each accepted uid once and every refusal.
      */
     static synchronized boolean admit(int uid, String listPath) {
-        boolean ok = uid == 0 || uid == 1000 || uid == appUid;
-        if (!ok && uid >= 0) {
-            appUid = PackageUid.parse(Discovery.read(listPath), APP);
-            ok = uid == appUid;
-        }
+        boolean ok = uid == 0 || uid == 1000 || (uid >= 0 && uid == PackageUid.parse(Discovery.read(listPath), APP));
         if (ok) {
             if (uid != loggedUid) {
                 loggedUid = uid;
