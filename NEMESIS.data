@@ -1,0 +1,23 @@
+[nemesis]
+version=1.3
+id=numen.link
+name=Numen
+type=application,service
+package-version=1.0.0
+changelog="First release: the Numen link (pairing, status, conditioning)"
+short-desc="Connects the Numen iPhone app to this car."
+os=any
+models=any
+depends=projection.ev-routing@>=1.3.2
+postinstall=scripts/post.sh
+
+; The head unit's side of the Numen link (docs/protocol.md). The daemon connects out to the phone on the car's Wi-Fi
+; (TCP 47620) and never opens a port on the network. Its only car write is a conditioning request, through the
+; conditioning socket of projection.ev-routing (epp.precondition), which stays the single owner of those calls.
+; Its control socket numen.ctl (root and system) is for the Numen screen.
+[service.0]
+name=daemon
+kind=sh
+path=svc/numen.sh
+uid=root
+mode=restart
