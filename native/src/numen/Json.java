@@ -10,8 +10,11 @@ import java.util.Map;
  * Long (or Double when fractional), plus String, Boolean and null. No dependency, so it runs on the desktop JVM too.
  */
 final class Json {
+    /** the protocol's limit: objects and arrays nest at most this deep */
+    static final int MAX_DEPTH = 16;
+
     private final String s;
-    private int at;
+    private int at, depth;
 
     private Json(String s) {
         this.s = s;
@@ -46,8 +49,8 @@ final class Json {
         ws();
         char c = next();
         switch (c) {
-            case '{': return object();
-            case '[': return array();
+            case '{': return nested(true);
+            case '[': return nested(false);
             case '"': return string();
             case 't': expect("rue"); return Boolean.TRUE;
             case 'f': expect("alse"); return Boolean.FALSE;
@@ -61,6 +64,16 @@ final class Json {
     private void expect(String rest) {
         for (int i = 0; i < rest.length(); i++) {
             if (next() != rest.charAt(i)) throw new IllegalArgumentException("bad literal");
+        }
+    }
+
+    /** an object or an array, refused past MAX_DEPTH levels */
+    private Object nested(boolean obj) {
+        if (++depth > MAX_DEPTH) throw new IllegalArgumentException("nesting deeper than " + MAX_DEPTH);
+        try {
+            return obj ? (Object) object() : (Object) array();
+        } finally {
+            depth--;
         }
     }
 

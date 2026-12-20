@@ -7,10 +7,49 @@ inputs and the outputs of this code, for the iOS side to check against.
 |------|------------|
 | `native/src/numen/` | The daemon (Java 7): `Daemon` (loop, `run` / `methods`), `Link` (handshake and session), `Wire` (framing, session frames), `Crypto` (HKDF, MACs), `Json`, `Base64`, `Store` (`/data/nemesis/numen`), `Hub` (shared state, pairing, auth guard), `Car` (reflection reads), `Cond` (EV Routing's `epp.precondition` socket), `Discovery` (ARP), `Ctl` and `CtlSocket` (`numen.ctl`) |
 | `native/test/numen/` | `Tests` (desktop JVM: primitives, RFC vectors, framing, pairing and reconnect against a fake phone, lockout, store, control) and `Vectors` (writes `docs/test-vectors.json`) |
+| `native/src/numen/Log.java` | The log: one line per event to logcat (tag `Numen`) and `/data/nemesis/numen/numen.log`, rotated to `numen.log.1` at 512 KB |
 | `native/build.sh` | Builds `bin/numen.jar` (dex, API 19) with javac `--release 7` and d8 |
-| `native/test.sh` | Runs the tests on this machine and rewrites `docs/test-vectors.json` |
-| `svc/numen.sh` | The service: `app_process /system/bin numen.Daemon run` (same pattern as wireless.projection's `nemap.jar`) |
+| `native/test.sh` | Runs the tests on this machine (115 checks) and rewrites `docs/test-vectors.json` |
+| `svc/numen.sh` | The service (toolbox only): `CLASSPATH=bin/numen.jar app_process /system/bin numen.Daemon run` |
 | `scripts/post.sh` | Creates `/data/nemesis/numen` (mode 700) |
+| `app/` | The Numen screen (Android, API 19, Java 7 level): `app/build.sh`, sources, `app/build/` (not committed) |
+
+## The daemon
+
+- One link thread per phone address in the ARP table (at most four), so a connected phone doesn't block pairing another.
+- The phone is dropped after 15 s without a frame from it; its conditioning requests are released.
+- Head unit shutdown (SIGTERM or the shutdown hook) sends `shutdown` with `head_unit_off`.
+- A corrupt `phones.json` or `car.json` is moved aside (`.bad`) and logged; the daemon goes on.
+- Condition ids are per phone: the car sees `<4 bytes of phoneId>.<id>`. A charger request's lease never outlives the phone's.
+
+## numen.ctl (the screen's commands, one per connection)
+
+`PAIR_OPEN` (the QR payload, or `ERR not_park|full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
+`STATE` (pairing, counts), `COND` (EV Routing's STATE line), `LOG [n]` (the last n lines, default 200, at most 500).
+
+## First setup logs
+
+The first lines after the service starts are the setup report: package, model, CAN, uid, the `ro.build.product*` properties,
+whether `wlan0` exists, the wlan0 ARP addresses (no hardware addresses), EV Routing's STATE, and every car read with its raw
+value or its exception. Then discovery, connect results, hello, auth results (with the reason), pairing opened, closed, expired
+and failed, phones stored, replaced and removed (name and six characters of the id), every condition request and EV Routing's
+reply, and a status summary each minute. Keys, MACs, nonces and the QR payload are never logged.
+
+## The Numen screen
+
+`app/` builds `Numen.apk` (`app/build.sh`; the car build targets API 19 and has `sharedUserId=android.uid.system`, which
+`numen.ctl` needs). `TARGET_SDK=30 DEBUGGABLE=1 app/build.sh` makes `Numen-emulator.apk` for the emulator: it has no system uid and
+is never shipped. The screen shows fake data with the intent extra `preview=home|pair|error-park|error-full|error-paused|log`.
+Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `[app.1]`). Screenshots: `screenshots/android/`.
+
+## Not done
+
+- Pack temperature and gear are not read by the daemon yet (no car call is known): the status sends them as null and the screen
+  leaves the pack line out.
+- `ERR busy_other_projection` is not implemented (see `projection.ev-routing`'s `native/README.md`): Numen conditioning is
+  CarPlay-only in practice.
+- Nothing is verified on the car: the setup report, the numen.ctl access from the app (system uid), and the car's READY flag
+  lookup are unconfirmed until the first install.
 
 Requires `projection.ev-routing` (the `epp.precondition` socket, its REQ/REL/STATE lines). The daemon sends no other car write.
 

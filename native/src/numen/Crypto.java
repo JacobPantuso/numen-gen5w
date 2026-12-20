@@ -1,7 +1,6 @@
 package numen;
 
 import java.io.UnsupportedEncodingException;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 
 import javax.crypto.Mac;
@@ -91,7 +90,11 @@ final class Crypto {
         return hmac(s, new byte[]{dir}, counter, json);
     }
 
+    /** constant-time equality for MACs: the time depends on the length only, never on where the bytes differ */
     static boolean same(byte[] a, byte[] b) {
-        return MessageDigest.isEqual(a, b);
+        if (a == null || b == null || a.length != b.length) return false;
+        int diff = 0;
+        for (int i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+        return diff == 0;
     }
 }

@@ -5,20 +5,24 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * /data/nemesis/numen: car.json (the carId, made once) and phones.json (mode 0600: each phone's id, name, L and
- * last-seen time; at most MAX_PHONES, a phone with the same id replaces its entry).
+ * last-seen time; at most MAX_PHONES, a phone with the same id replaces its entry). A file that can't be read is moved
+ * aside (car.json.bad, phones.json.bad) and logged; the daemon goes on.
  */
 final class Store {
     static final int MAX_PHONES = 4;
+    /** put() results: refused (full), added, replaced */
+    static final int FULL = 0, ADDED = 1, REPLACED = 2;
     private static final long SAVE_TOUCH_MS = 60000;
 
     private final File dir;
     private final byte[] carId;
-    private final List<Phone> phones = new ArrayList<Phone>();
+    private List<Phone> phones = new ArrayList<Phone>();
     private long lastTouchSave;
 
     /** one paired phone: id (base64, 16 bytes), name, the long-term key L, and when it last connected (ms) */
@@ -39,33 +43,75 @@ final class Store {
     Store(File dir) throws IOException {
         this.dir = dir;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
-        File carFile = new File(dir, "car.json");
-        if (carFile.exists()) {
-            carId = Base64.decode((String) Json.object(read(carFile)).get("carId"));
-        } else {
-            carId = Crypto.random(16);
-            writeAtomic(carFile, Json.write(mapOf("carId", Base64.encode(carId))), false);
-        }
-        if (carId.length != 16) throw new IOException("car.json carId");
+        carId = loadCarId(new File(dir, "car.json"));
         File phoneFile = new File(dir, "phones.json");
-        if (phoneFile.exists()) load(Json.object(read(phoneFile)));
+        if (carIdNew && phoneFile.exists()) {
+            // paired phones hold keys made with the old car id: they can't authenticate, so they are moved aside too
+            aside(phoneFile, "phones.json", new IOException("the car id was made again"));
+        } else if (phoneFile.exists()) {
+            try {
+                load(Json.object(read(phoneFile)));
+            } catch (Throwable t) {
+                phones = new ArrayList<Phone>();
+                aside(phoneFile, "phones.json", t);
+            }
+        }
+    }
+
+    /** true when this start made a new car id (car.json was missing or unreadable) */
+    private boolean carIdNew;
+
+    private byte[] loadCarId(File carFile) throws IOException {
+        if (!carFile.exists()) {
+            carIdNew = true;
+            byte[] id = Crypto.random(16);
+            writeAtomic(carFile, Json.write(mapOf("carId", Base64.encode(id))), false);
+            Log.i("store", "car id made (first start)");
+            return id;
+        }
+        try {
+            byte[] id = Base64.decode((String) Json.object(read(carFile)).get("carId"));
+            if (id.length != 16) throw new IOException("carId is " + id.length + " bytes");
+            return id;
+        } catch (Throwable t) {
+            aside(carFile, "car.json", t);
+            carIdNew = true;
+            Log.e("store", "a new car id is made: phones paired before must pair again");
+            byte[] id = Crypto.random(16);
+            writeAtomic(carFile, Json.write(mapOf("carId", Base64.encode(id))), false);
+            return id;
+        }
+    }
+
+    private static void aside(File f, String name, Throwable t) {
+        File bad = new File(f.getParentFile(), name + ".bad");
+        if (bad.exists()) bad.delete();
+        boolean moved = f.renameTo(bad);
+        Log.e("store", name + " unreadable (" + Log.describe(t) + "): moved to " + name + ".bad"
+                + (moved ? "" : " (move failed)"));
     }
 
     private static Map<String, Object> mapOf(String k, Object v) {
-        Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
         m.put(k, v);
         return m;
     }
 
+    /** all entries or none: a bad entry makes the whole file unreadable (it is moved aside) */
     private void load(Map<String, Object> root) {
         Object list = root.get("phones");
-        if (!(list instanceof List)) return;
+        if (!(list instanceof List)) throw new IllegalArgumentException("no phones list");
+        List<Phone> loaded = new ArrayList<Phone>();
         for (Object o : (List<?>) list) {
             Map<?, ?> p = (Map<?, ?>) o;
+            byte[] id = Base64.decode((String) p.get("id"));
+            byte[] key = Base64.decode((String) p.get("L"));
+            if (id.length != 16 || key.length != 32) throw new IllegalArgumentException("phone entry sizes");
             Object last = p.get("lastSeen");
-            phones.add(new Phone((String) p.get("id"), (String) p.get("name"),
-                    Base64.decode((String) p.get("L")), last instanceof Number ? ((Number) last).longValue() : 0));
+            loaded.add(new Phone((String) p.get("id"), String.valueOf(p.get("name")), key,
+                    last instanceof Number ? ((Number) last).longValue() : 0));
         }
+        phones = loaded;
     }
 
     byte[] carId() {
@@ -85,45 +131,52 @@ final class Store {
         return phones.size() >= MAX_PHONES;
     }
 
-    /** adds the phone, or replaces the one with its id; false when full and the id is new */
-    synchronized boolean put(Phone ph) throws IOException {
+    /**
+     * Adds the phone, or replaces the one with its id. The file is written first; the list changes only once it is on
+     * disk, so a failed write leaves the store as it was (IOException).
+     */
+    synchronized int put(Phone ph) throws IOException {
         Phone old = phone(ph.id);
-        if (old == null && full()) return false;
-        if (old != null) phones.remove(old);
-        phones.add(ph);
-        save();
-        return true;
+        if (old == null && phones.size() >= MAX_PHONES) return FULL;
+        List<Phone> next = new ArrayList<Phone>(phones);
+        if (old != null) next.remove(old);
+        next.add(ph);
+        save(next);
+        phones = next;
+        return old == null ? ADDED : REPLACED;
     }
 
     synchronized boolean remove(String id) throws IOException {
         Phone old = phone(id);
         if (old == null) return false;
-        phones.remove(old);
-        save();
+        List<Phone> next = new ArrayList<Phone>(phones);
+        next.remove(old);
+        save(next);
+        phones = next;
         return true;
     }
 
     /** a connection from the phone: its last-seen time, written at most once a minute */
     synchronized void touch(Phone ph, long now) throws IOException {
-        ph.lastSeen = now;
         if (now - lastTouchSave >= SAVE_TOUCH_MS) {
+            save(phones);   // the file first: memory changes only once it is written
             lastTouchSave = now;
-            save();
         }
+        ph.lastSeen = now;
     }
 
-    private void save() throws IOException {
-        List<Object> list = new ArrayList<Object>();
-        for (Phone p : phones) {
-            Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+    private void save(List<Phone> list) throws IOException {
+        List<Object> out = new ArrayList<Object>();
+        for (Phone p : list) {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
             m.put("id", p.id);
             m.put("name", p.name);
             m.put("L", Base64.encode(p.key));
             m.put("lastSeen", p.lastSeen);
-            list.add(m);
+            out.add(m);
         }
-        Map<String, Object> root = new java.util.LinkedHashMap<String, Object>();
-        root.put("phones", list);
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("phones", out);
         writeAtomic(new File(dir, "phones.json"), Json.write(root), true);
     }
 
@@ -153,7 +206,9 @@ final class Store {
         } finally {
             out.close();
         }
-        if (!tmp.renameTo(f)) throw new IOException("cannot write " + f);
+        if (!tmp.renameTo(f)) {
+            tmp.delete();
+            throw new IOException("cannot write " + f);
+        }
     }
-
 }

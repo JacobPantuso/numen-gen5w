@@ -2,8 +2,14 @@ package numen;
 
 import java.io.IOException;
 
-/** The control commands the UI sends on numen.ctl (one line each). The socket itself is CtlSocket. */
+/**
+ * The control commands the Numen screen sends on numen.ctl (one line each; the reply is text up to the end of the
+ * connection, one line for all but LOG). The socket itself is CtlSocket.
+ *   PAIR_OPEN, PAIR_CANCEL, PHONES, REMOVE <id>, STATE, COND, LOG [n]
+ */
 final class Ctl {
+    static final int LOG_DEFAULT = 200, LOG_MAX = 500;
+
     private Ctl() {}
 
     static String command(Hub hub, String line) {
@@ -18,11 +24,29 @@ final class Ctl {
             if (f[0].equals("REMOVE") && f.length == 2) return hub.remove(f[1]);
             if (f[0].equals("STATE") && f.length == 1) {
                 return "STATE pairing=" + (hub.pairing() == null ? "closed" : "open") + " phones=" + hub.store.phones().size()
-                        + " ready=" + hub.car.ready() + " paused=" + (hub.paused() ? 1 : 0);
+                        + " ready=" + hub.car.ready() + " paused=" + (hub.paused() ? 1 : 0) + " " + hub.counts();
+            }
+            if (f[0].equals("COND") && f.length == 1) return hub.condState();
+            if (f[0].equals("LOG") && (f.length == 1 || f.length == 2)) {
+                int n = LOG_DEFAULT;
+                if (f.length == 2) {
+                    n = number(f[1]);
+                    if (n < 1) return "ERR bad_request";
+                    n = Math.min(n, LOG_MAX);
+                }
+                return Log.tail(n);
             }
         } catch (IOException e) {
             return "ERR store";
         }
         return "ERR unknown_command";
+    }
+
+    private static int number(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 }

@@ -2,7 +2,9 @@ package numen;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** What the link and the control socket share: the store, the car, the conditioning socket, pairing and the auth guard. */
 final class Hub {
@@ -22,6 +24,10 @@ final class Hub {
     private Pairing pairing;
     private final List<Long> fails = new ArrayList<Long>();
     private long pausedUntil;
+    private final Map<String, Integer> connected = new HashMap<String, Integer>();
+    private final List<Link.Session> sessions = new ArrayList<Link.Session>();
+    private int opened, closed, expired, failed;
+    private boolean closing;
 
     /** an open pairing: the id (8 bytes, in the QR), the secret s (in the QR) and when the QR stops being valid */
     static final class Pairing {
@@ -42,14 +48,23 @@ final class Hub {
         this.clock = clock;
     }
 
-    /** PAIR_OPEN: the QR payload, or an error reason (not_park, full, paused) */
+    /** PAIR_OPEN: the QR payload, or an error reason (paused, full, not_park) */
     synchronized String openPairing() {
         long now = clock.now();
-        if (paused(now)) return "ERR paused";
-        if (store.full()) return "ERR full";
-        if (car.gear() != null && !car.gear().equals("P")) return "ERR not_park";
+        if (paused(now)) return refuse("ERR paused", "pairing paused for 10 minutes");
+        if (store.full()) return refuse("ERR full", "4 phones stored: remove one first");
+        if (car.gear() != null && !"P".equals(car.gear())) return refuse("ERR not_park", "not in Park");
+        if (pairing != null) Log.i("pair", "pairing reopened: the earlier QR is void");
         pairing = new Pairing(Crypto.random(8), Crypto.random(32), now + PAIR_MS);
+        opened++;
+        Log.i("pair", "pairing opened: QR valid 120 s, single use");
         return payload(pairing);
+    }
+
+    private String refuse(String reply, String why) {
+        failed++;
+        Log.w("pair", "pairing refused: " + why);
+        return reply;
     }
 
     /** the QR: numen://pair?v=1&car=&p=&s=&name= (base64url for the ids and s, percent-encoded name) */
@@ -65,36 +80,52 @@ final class Hub {
     }
 
     synchronized void cancelPairing() {
-        pairing = null;
+        if (pairing != null) {
+            pairing = null;
+            closed++;
+            Log.i("pair", "pairing cancelled");
+        }
     }
 
-    /** the pairing still open and not paused; null otherwise */
+    /** the pairing still open and not paused; null otherwise (an expiry is counted and logged once) */
     synchronized Pairing pairing() {
         if (pairing == null) return null;
-        if (clock.now() >= pairing.until || paused(clock.now())) {
+        long now = clock.now();
+        if (now >= pairing.until) {
+            pairing = null;
+            expired++;
+            Log.i("pair", "pairing expired: no phone scanned it in 120 s");
+            return null;
+        }
+        if (paused(now)) {
             pairing = null;
             return null;
         }
         return pairing;
     }
 
-    /** the pairing is single use: it ends when its phone is stored */
-    synchronized void endPairing(Pairing p) {
+    /** the pairing is single use: it ends when its phone is stored (Hub.stored logs the phone) */
+    synchronized void endPairing(Pairing p, Store.Phone ph, int how) {
         if (pairing == p) pairing = null;
+        closed++;
+        Log.i("pair", "pairing closed (" + (how == Store.REPLACED ? "replaced" : "stored") + ")");
     }
 
-    /** an auth failed: five in ten minutes pause pairing for ten minutes */
-    synchronized void authFailed() {
+    /** an auth failed: the reason is logged; five in ten minutes pause pairing for ten minutes */
+    synchronized void authFailed(String reason) {
         long now = clock.now();
         List<Long> recent = new ArrayList<Long>();
         for (Long t : fails) if (now - t < WINDOW_MS) recent.add(t);
         recent.add(now);
         fails.clear();
         fails.addAll(recent);
+        failed++;
+        Log.w("link", "auth failed: " + reason + " (" + fails.size() + " of " + MAX_FAILS + " in 10 min)");
         if (fails.size() >= MAX_FAILS) {
             pausedUntil = now + PAUSE_MS;
             fails.clear();
             pairing = null;
+            Log.w("pair", "pairing paused for 10 minutes after " + MAX_FAILS + " failed auths");
         }
     }
 
@@ -108,6 +139,7 @@ final class Hub {
 
     /** whether the daemon should try phones now: a pairing is open, or the car is not known to be off */
     boolean wantsLink() {
+        if (closing) return false;
         if (pairing() != null) return true;
         return !store.phones().isEmpty() && car.ready() != 0;
     }
@@ -117,7 +149,46 @@ final class Hub {
         return "IONIQ 6";
     }
 
-    /** the phone's lastSeen etc. are set by the link; this is only the status the control socket prints */
+    /** the first six characters of a phone id: what the log shows of it */
+    static String shortId(String id) {
+        return id.length() > 6 ? id.substring(0, 6) : id;
+    }
+
+    synchronized void connected(String id, boolean up) {
+        Integer n = connected.get(id);
+        int c = (n == null ? 0 : n) + (up ? 1 : -1);
+        if (c <= 0) connected.remove(id);
+        else connected.put(id, c);
+    }
+
+    synchronized boolean isConnected(String id) {
+        return connected.containsKey(id);
+    }
+
+    synchronized void register(Link.Session s) {
+        sessions.add(s);
+    }
+
+    synchronized void unregister(Link.Session s) {
+        sessions.remove(s);
+    }
+
+    /** head unit shutdown: every open session gets its final status and the shutdown with the reason */
+    void shutdown(String reason) {
+        List<Link.Session> open;
+        synchronized (this) {
+            closing = true;
+            open = new ArrayList<Link.Session>(sessions);
+        }
+        for (Link.Session s : open) s.endWith(reason);
+    }
+
+    /** a stored phone's entry was written: logged as stored or replaced */
+    synchronized void stored(Store.Phone ph, int how) {
+        Log.i("store", "phone " + (how == Store.REPLACED ? "replaced " : "stored ") + ph.name + " (" + shortId(ph.id) + ")");
+    }
+
+    /** the phone's status for PHONES: id, name, lastSeen and connected now */
     String phonesJson() {
         StringBuilder sb = new StringBuilder("{\"phones\":[");
         boolean first = true;
@@ -125,13 +196,40 @@ final class Hub {
             if (!first) sb.append(',');
             first = false;
             sb.append("{\"id\":").append(Json.write(p.id)).append(",\"name\":").append(Json.write(p.name))
-                    .append(",\"lastSeen\":").append(p.lastSeen).append('}');
+                    .append(",\"lastSeen\":").append(p.lastSeen).append(",\"connected\":")
+                    .append(isConnected(p.id) ? "true" : "false").append('}');
         }
         return sb.append("]}").toString();
     }
 
     /** REMOVE: forgets the phone; a link to it ends on its next check */
     String remove(String id) throws IOException {
-        return store.remove(id) ? "OK" : "ERR not_found";
+        Store.Phone p = store.phone(id);
+        if (p == null) return "ERR not_found";
+        store.remove(id);
+        Log.i("store", "phone removed " + p.name + " (" + shortId(id) + ")");
+        return "OK";
+    }
+
+    /** the phone asked to unpair: forgotten, its link ends */
+    void forget(Store.Phone ph) throws IOException {
+        store.remove(ph.id);
+        Log.i("store", "phone unpaired by itself " + ph.name + " (" + shortId(ph.id) + ")");
+    }
+
+    /** the conditioning socket's STATE line, or an error text (for STATE and the Numen screen) */
+    String condState() {
+        try {
+            return cond.state();
+        } catch (IOException e) {
+            return "ERR " + Log.describe(e);
+        }
+    }
+
+    /** counts for the control socket's STATE line */
+    String counts() {
+        synchronized (this) {
+            return "opened=" + opened + " closed=" + closed + " expired=" + expired + " failed=" + failed;
+        }
     }
 }

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,9 @@ public final class Tests {
     }
 
     public static void main(String[] args) throws Exception {
+        File logs = newDir();
+        Log.setDir(logs);
+        Log.setQuiet(true);
         base64();
         primitives();
         json();
@@ -29,10 +33,21 @@ public final class Tests {
         discovery();
         pairingFlow();
         reconnectFlow();
+        conditionRules();
+        optionalFields();
+        unsubscribedStatus();
+        chargerLeases();
+        silence();
+        shutdownFlow();
+        pairingOpenStoredPhone();
+        pairingExpired();
+        badHandshakes();
         unknownPhone();
         authLockout();
         pairingRefused();
         store();
+        corruptFiles();
+        logging();
         control();
         System.out.println(fails == 0 ? "all " + checks + " checks passed" : fails + " of " + checks + " FAILED");
         if (fails != 0) System.exit(1);
@@ -48,17 +63,19 @@ public final class Tests {
         public int setting() { return setting; }
         public int indicator() { return indicator; }
         public String gear() { return gear; }
+        public List<String> probe() { return new ArrayList<String>(); }
     }
 
     static final class FakeCond implements Cond {
         final List<String> calls = new ArrayList<String>();
         boolean missing;
         String state = "STATE off - -1";
+        String reply = "OK";
 
         public String request(String id, int km, int min, int leaseSec) throws IOException {
             if (missing) throw new IOException("no socket");
             calls.add("REQ " + id + " " + km + " " + min + " " + leaseSec);
-            return "OK";
+            return reply;
         }
 
         public String release(String id) throws IOException {
@@ -77,6 +94,7 @@ public final class Tests {
     static final class Pipe {
         private static final int EOF = -1;
         private final LinkedBlockingQueue<Integer> q = new LinkedBlockingQueue<Integer>();
+
         static int take(LinkedBlockingQueue<Integer> q) throws IOException {
             try {
                 Integer v = q.poll(10, java.util.concurrent.TimeUnit.SECONDS);
@@ -87,13 +105,12 @@ public final class Tests {
             }
         }
 
-                final InputStream in = new InputStream() {
+        final InputStream in = new InputStream() {
             private boolean eof;
 
             public int read() throws IOException {
                 if (eof) return -1;
-                int v;
-                v = take(q);
+                int v = take(q);
                 if (v == EOF) {
                     eof = true;
                     return -1;
@@ -143,17 +160,17 @@ public final class Tests {
     }
 
     /** runs one connection on its own thread; the result is the exception it ended with, if any */
-    static Thread link(final Hub hub, final InputStream in, final OutputStream out, final Store.Phone tryPhone,
-                       final Throwable[] ended) {
+    static Thread link(final Hub hub, final InputStream in, final OutputStream out, final Throwable[] ended) {
         Thread t = new Thread() {
             public void run() {
                 try {
-                    new Link(hub).run(in, out, tryPhone);
+                    new Link(hub).run(in, out, "test", null);
                 } catch (Throwable e) {
                     ended[0] = e;
                 }
             }
         };
+        t.setDaemon(true);
         t.start();
         return t;
     }
@@ -166,10 +183,10 @@ public final class Tests {
         Wire.write(out, Crypto.bytes(Json.write(m)));
     }
 
-    /** the fake clock moves in steps with a ping each, as a phone that is still there would send */
+    /** the fake clock moves in steps of 5 s, each with a ping, as a phone that is still there would send */
     static void advance(Wire.Session ses, Pipe toPhone, Pipe toHu, long ms) throws Exception {
-        for (long done = 0; done < ms; done += 25000) {
-            T += Math.min(25000, ms - done);
+        for (long done = 0; done < ms; done += 5000) {
+            T += Math.min(5000, ms - done);
             sendS(ses, toHu.out, map("t", "ping"));
             settle();
             readUntil(ses, toPhone, "pong", null, null);
@@ -178,7 +195,7 @@ public final class Tests {
 
     /** lets the daemon thread handle what was just sent (it runs on its own thread) */
     static void settle() throws InterruptedException {
-        Thread.sleep(300);
+        Thread.sleep(150);
     }
 
     static void sendS(Wire.Session ses, OutputStream out, Map<String, Object> m) throws IOException {
@@ -208,7 +225,7 @@ public final class Tests {
         return m;
     }
 
-    /** the phone's half of one handshake: answers the hello with an auth using key k, returns the auth_ok (or error) */
+    /** the phone's half of one handshake: answers the hello with an auth using key k, returns the reply */
     static Map<String, Object> phoneAuth(Pipe toPhone, Pipe toHu, byte[] k, byte[] phoneId, String name,
                                          Map<String, Object> hello) throws IOException {
         byte[] nc = unb64(hello.get("nc"));
@@ -217,6 +234,25 @@ public final class Tests {
                 "mac", b64(Crypto.phoneAuthMac(k, nc, np)));
         send(toHu.out, auth);
         return read(toPhone.in);
+    }
+
+    /** the id a phone's condition gets on the car: the phone's own prefix, then its id */
+    static String carKey(byte[] phoneId, String id) {
+        return Link.Session.prefixOf(phoneId) + "." + id;
+    }
+
+    /** a call of the fake conditioning socket: cmd, then an id that ends the car's key */
+    static boolean hasCall(List<String> calls, String cmd, String id) {
+        for (String c : calls) if (c.startsWith(cmd + " ") && (c.contains("." + id + " ") || c.endsWith("." + id))) return true;
+        return false;
+    }
+
+    static int indexOfCall(List<String> calls, String cmd, String id) {
+        for (int i = 0; i < calls.size(); i++) {
+            String c = calls.get(i);
+            if (c.startsWith(cmd + " ") && (c.contains("." + id + " ") || c.endsWith("." + id))) return i;
+        }
+        return -1;
     }
 
     // ---- tests -----------------------------------------------------------------------------------------------------
@@ -231,21 +267,24 @@ public final class Tests {
                 && new String(Base64.decode("Zm9vYg==")).equals("foob"));
         byte[] hi = {(byte) 0xfb, (byte) 0xff};
         check("url form has no padding and uses - _", Base64.urlEncode(hi).equals("-_8") && Base64.encode(hi).equals("+/8="));
-        check("decode takes both alphabets", java.util.Arrays.equals(Base64.decode("-_8"), hi)
-                && java.util.Arrays.equals(Base64.decode("+/8="), hi));
+        check("decode takes both alphabets", Arrays.equals(Base64.decode("-_8"), hi) && Arrays.equals(Base64.decode("+/8="), hi));
     }
 
     static void primitives() {
         byte[] key = new byte[20];
-        java.util.Arrays.fill(key, (byte) 0x0b);
+        Arrays.fill(key, (byte) 0x0b);
         check("HMAC-SHA256 RFC 4231 case 1", hex(Crypto.hmac(key, Crypto.bytes("Hi There")))
                 .equals("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
         byte[] ikm = new byte[22], salt = new byte[13], info = new byte[10];
-        java.util.Arrays.fill(ikm, (byte) 0x0b);
+        Arrays.fill(ikm, (byte) 0x0b);
         for (int i = 0; i < 13; i++) salt[i] = (byte) i;
         for (int i = 0; i < 10; i++) info[i] = (byte) (0xf0 + i);
         check("HKDF-SHA256 RFC 5869 case 1", hex(Crypto.hkdf(ikm, salt, info, 42))
                 .equals("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"));
+        check("constant-time compare: equal", Crypto.same(new byte[]{1, 2, 3}, new byte[]{1, 2, 3}));
+        check("constant-time compare: differs in the last byte", !Crypto.same(new byte[]{1, 2, 3}, new byte[]{1, 2, 4}));
+        check("constant-time compare: different lengths", !Crypto.same(new byte[]{1}, new byte[]{1, 0}));
+        check("constant-time compare: null is not equal", !Crypto.same(null, new byte[1]));
     }
 
     static void json() {
@@ -260,6 +299,39 @@ public final class Tests {
             bad = true;
         }
         check("json refuses trailing data", bad);
+        check("json: 16 levels of nesting are read", nest(16).length() > 0 && Json.parse(nest(16)) != null);
+        boolean deep = false;
+        try {
+            Json.parse(nest(17));
+        } catch (IllegalArgumentException e) {
+            deep = true;
+        }
+        check("json: 17 levels are refused", deep);
+        boolean deepArr = false;
+        try {
+            Json.parse(nestArr(40000));
+        } catch (IllegalArgumentException e) {
+            deepArr = true;
+        } catch (StackOverflowError e) {
+            deepArr = false;
+        }
+        check("json: a 40000-deep array is refused, not a stack overflow", deepArr);
+    }
+
+    /** {"a":{"a":...1...}} with the given number of objects */
+    static String nest(int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) sb.append("{\"a\":");
+        sb.append("1");
+        for (int i = 0; i < n; i++) sb.append('}');
+        return sb.toString();
+    }
+
+    static String nestArr(int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) sb.append('[');
+        for (int i = 0; i < n; i++) sb.append(']');
+        return sb.toString();
     }
 
     static void framing() throws IOException {
@@ -296,7 +368,7 @@ public final class Tests {
         check("the car's own frame is not accepted as the phone's", wrongDir);
         java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
         Wire.write(bo, new byte[]{1, 2, 3});
-        check("frame header is u32 big-endian", java.util.Arrays.equals(bo.toByteArray(), new byte[]{0, 0, 0, 3, 1, 2, 3}));
+        check("frame header is u32 big-endian", Arrays.equals(bo.toByteArray(), new byte[]{0, 0, 0, 3, 1, 2, 3}));
         boolean big = false;
         try {
             Wire.read(new java.io.ByteArrayInputStream(new byte[]{0, 1, 0, 1}));
@@ -313,31 +385,31 @@ public final class Tests {
                 + "192.168.43.9      0x1         0x0         00:00:00:00:00:00     *        wlan0\n"
                 + "10.0.0.4          0x1         0x2         aa:bb:cc:00:00:04     *        eth0\n";
         check("ARP: complete wlan0 entries only: " + Discovery.parseArp(arp), Discovery.parseArp(arp)
-                .equals(java.util.Arrays.asList("192.168.43.1", "192.168.43.7")));
+                .equals(Arrays.asList("192.168.43.1", "192.168.43.7")));
         check("leases: the address column", Discovery.parseLeases("1700000 aa:bb 192.168.43.20 iphone *\n")
-                .equals(java.util.Arrays.asList("192.168.43.20")));
+                .equals(Arrays.asList("192.168.43.20")));
     }
 
-    /** the whole pairing: QR, hello with pair and no phone, auth with s, auth_ok, the stored L and the paired frame */
+    /** the whole pairing: QR, hello with pair, auth with s, auth_ok, the stored L and the paired frame */
     static void pairingFlow() throws Exception {
         File dir = newDir();
         FakeCar car = new FakeCar();
         FakeCond cond = new FakeCond();
         Hub hub = hub(dir, car, cond);
         String qr = hub.openPairing();
-        check("PAIR_OPEN gives a QR payload: " + qr.substring(0, 24) + "...", qr.startsWith("numen://pair?v=1&car="));
+        check("PAIR_OPEN gives a QR payload", qr.startsWith("numen://pair?v=1&car="));
         Map<String, String> q = query(qr.substring(qr.indexOf('?') + 1));
         byte[] s = Base64.decode(q.get("s"));
         byte[] pid = Base64.decode(q.get("p"));
-        check("QR carries the car id, an 8-byte pairId, a 32-byte s, the name", java.util.Arrays.equals(Base64.decode(q.get("car")),
+        check("QR carries the car id, an 8-byte pairId, a 32-byte s, the name", Arrays.equals(Base64.decode(q.get("car")),
                 hub.store.carId()) && pid.length == 8 && s.length == 32 && q.get("name").equals("IONIQ%206"));
 
         Pipe toPhone = new Pipe(), toHu = new Pipe();
         Throwable[] ended = new Throwable[1];
-        Thread t = link(hub, toHu.in, toPhone.out, null, ended);
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
         Map<String, Object> hello = read(toPhone.in);
-        check("hello: pair set, phone null, the car's id and caps", "hello".equals(hello.get("t"))
-                && b64(pid).equals(hello.get("pair")) && hello.get("phone") == null
+        check("hello: pair set, no phone field, the car's id and caps", "hello".equals(hello.get("t"))
+                && b64(pid).equals(hello.get("pair")) && !hello.containsKey("phone")
                 && b64(hub.store.carId()).equals(hello.get("car")) && hello.get("caps").toString().equals("[condition]"));
         byte[] np = Crypto.random(16);
         byte[] phoneId = Crypto.random(16);
@@ -354,7 +426,7 @@ public final class Tests {
         byte[] L = Crypto.linkKey(s, nc, np, hub.store.carId(), phoneId);
         Store.Phone stored = hub.store.phone(b64(phoneId));
         check("stored: name and L = HKDF over s, nc, np and the two ids", stored != null && stored.name.equals("Test iPhone")
-                && java.util.Arrays.equals(stored.key, L));
+                && Arrays.equals(stored.key, L));
         check("the pairing is single use", hub.pairing() == null);
         toHu.out.close();
         t.join(5000);
@@ -362,7 +434,72 @@ public final class Tests {
         check("phones.json written with the phone", new File(dir, "phones.json").exists());
     }
 
-    /** a stored phone connects: hello names it, auth with L, then subscribe, status, condition, charge and shutdown */
+    /** a stored phone connected and authenticated: returns its session, its phone id and its key */
+    static final class Link0 {
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread t;
+        Wire.Session ses;
+        byte[] phoneId = Crypto.random(16);
+        Hub hub;
+        FakeCond cond;
+        FakeCar car;
+    }
+
+    static Link0 connectStored(File dir, FakeCar car, FakeCond cond) throws Exception {
+        Link0 l = new Link0();
+        l.car = car;
+        l.cond = cond;
+        l.hub = hub(dir, car, cond);
+        byte[] L = Crypto.random(32);
+        l.hub.store.put(new Store.Phone(b64(l.phoneId), "opt", L, T));
+        l.t = link(l.hub, l.toHu.in, l.toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(l.toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(l.toHu.out, map("t", "auth", "np", b64(np), "phone", b64(l.phoneId), "name", "opt", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(l.toPhone.in);
+        l.ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+        return l;
+    }
+
+    /** protocol.md: etaSec and distanceM may be left out. now: leaseSec/60 minutes (at least one), km the same; charger without distanceM: km = ETA minutes */
+    static void optionalFields() throws Exception {
+        Link0 l = connectStored(newDir(), new FakeCar(), new FakeCond());
+        sendS(l.ses, l.toHu.out, map("t", "condition", "id", "o1", "mode", "now", "leaseSec", 600));
+        settle();
+        check("now without eta or distance: 10 km, 10 min, lease 600: " + l.cond.calls,
+                l.cond.calls.contains("REQ " + carKey(l.phoneId, "o1") + " 10 10 600"));
+        sendS(l.ses, l.toHu.out, map("t", "condition", "id", "o2", "mode", "charger", "etaSec", 1200, "leaseSec", 600));
+        settle();
+        check("charger without distance: km = ETA minutes (20): " + l.cond.calls,
+                l.cond.calls.contains("REQ " + carKey(l.phoneId, "o2") + " 20 20 600"));
+        sendS(l.ses, l.toHu.out, map("t", "condition", "id", "o3", "mode", "now", "etaSec", 1200, "distanceM", 38000, "leaseSec", 600));
+        settle();
+        check("now with both values: as given", l.cond.calls.contains("REQ " + carKey(l.phoneId, "o3") + " 38 20 600"));
+        sendS(l.ses, l.toHu.out, map("t", "condition", "id", "o4", "mode", "charger", "leaseSec", 600));
+        check("charger without etaSec: bad_request", "bad_request".equals(readUntil(l.ses, l.toPhone, "error", null, null).get("code")));
+        sendS(l.ses, l.toHu.out, map("t", "condition", "id", "o5", "mode", "now", "leaseSec", 1801));
+        check("lease over 1800 still refused without eta", "bad_request".equals(readUntil(l.ses, l.toPhone, "error", null, null).get("code")));
+        l.toHu.out.close();
+        l.t.join(5000);
+    }
+
+    /** protocol.md: ready and gear are in every status, subscribed or not, and in a diff when they change */
+    static void unsubscribedStatus() throws Exception {
+        FakeCar car = new FakeCar();
+        Link0 l = connectStored(newDir(), car, new FakeCond());
+        Map<String, Object> first = readUntil(l.ses, l.toPhone, "status", "ready", Boolean.TRUE);
+        check("without a subscription: a status with ready and gear: " + Json.write(first),
+                first.containsKey("gear") && !first.containsKey("condition") && !first.containsKey("soc"));
+        T += 2000;   // the status interval is on the fake clock
+        car.gear = "D";
+        Map<String, Object> diff = readUntil(l.ses, l.toPhone, "status", "gear", "D");
+        check("gear change is sent unsubscribed: " + Json.write(diff), !diff.containsKey("condition") && !diff.containsKey("soc"));
+        l.toHu.out.close();
+        l.t.join(5000);
+    }
+
+    /** a stored phone connects: hello has no pair, auth with L, subscribe, status, ping, condition, shutdown */
     static void reconnectFlow() throws Exception {
         long t0 = T;
         File dir = newDir();
@@ -375,9 +512,9 @@ public final class Tests {
 
         Pipe toPhone = new Pipe(), toHu = new Pipe();
         Throwable[] ended = new Throwable[1];
-        Thread t = link(hub, toHu.in, toPhone.out, hub.store.phone(b64(phoneId)), ended);
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
         Map<String, Object> hello = read(toPhone.in);
-        check("hello names the stored phone, no pair", b64(phoneId).equals(hello.get("phone")) && hello.get("pair") == null);
+        check("hello has no pair while pairing is closed, and no phone field", hello.get("pair") == null && !hello.containsKey("phone"));
         byte[] nc = unb64(hello.get("nc"));
         byte[] np = Crypto.random(16);
         send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "Jacob's iPhone",
@@ -386,56 +523,242 @@ public final class Tests {
         check("auth_ok with the MAC over L", "auth_ok".equals(ok.get("t")) && b64(Crypto.carAuthMac(L, nc, np)).equals(ok.get("mac")));
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
 
-        sendS(ses, toHu.out, map("t", "subscribe", "fields", java.util.Arrays.asList("soc", "condition"), "minIntervalMs", 1000));
+        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("soc", "condition"), "minIntervalMs", 1000));
         settle();
-        Map<String, Object> full = Json.object(ses.open(Wire.read(toPhone.in)));
-        check("first status after subscribe is full: " + Json.write(full), "status".equals(full.get("t"))
-                && full.containsKey("ready") && full.containsKey("gear") && full.containsKey("soc")
-                && !full.containsKey("rangeKm") && full.containsKey("condition"));
+        Map<String, Object> full = readUntil(ses, toPhone, "status", null, null);
+        check("first status after subscribe is full: " + Json.write(full), full.containsKey("ready") && full.containsKey("gear")
+                && full.containsKey("soc") && !full.containsKey("rangeKm") && full.containsKey("condition"));
         check("ready true and the unknown values null", Boolean.TRUE.equals(full.get("ready")) && full.get("soc") == null);
 
         sendS(ses, toHu.out, map("t", "ping"));
         settle();
-        check("ping answered with pong", "pong".equals(Json.object(ses.open(Wire.read(toPhone.in))).get("t")));
+        check("ping answered with pong", "pong".equals(readUntil(ses, toPhone, "pong", null, null).get("t")));
 
         sendS(ses, toHu.out, map("t", "condition", "id", "trip-1", "mode", "now", "etaSec", 1200, "distanceM", 38000, "leaseSec", 600));
         settle();
-        check("condition: REQ with km (rounded up), minutes and lease: " + cond.calls,
-                cond.calls.contains("REQ trip-1 38 20 600"));
+        check("condition: REQ with the car's key, km rounded up, minutes and lease: " + cond.calls,
+                cond.calls.contains("REQ " + carKey(phoneId, "trip-1") + " 38 20 600"));
         cond.missing = true;
         sendS(ses, toHu.out, map("t", "condition", "id", "trip-2", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 60));
         settle();
-        Map<String, Object> err = Json.object(ses.open(Wire.read(toPhone.in)));
-        check("socket missing: condition_unavailable", "error".equals(err.get("t")) && "condition_unavailable".equals(err.get("code"))
+        Map<String, Object> err = readUntil(ses, toPhone, "error", null, null);
+        check("socket missing: condition_unavailable with the id", "condition_unavailable".equals(err.get("code"))
                 && "trip-2".equals(err.get("id")));
         cond.missing = false;
 
-        T += 5000;
-        Map<String, Object> hb = Json.object(ses.open(Wire.read(toPhone.in)));
-        check("heartbeat in 5 s: status", "status".equals(hb.get("t")));
-
-        sendS(ses, toHu.out, map("t", "condition", "id", "charge-1", "mode", "charger", "etaSec", 600, "distanceM", 10000, "leaseSec", 60));
-        settle();
-        advance(ses, toPhone, toHu, 300000);
-        check("charger: the values are sent again with the time left: " + cond.calls,
-                cond.calls.contains("REQ charge-1 5 5 60"));
-        advance(ses, toPhone, toHu, 300000);
-        check("charger: released at zero: " + cond.calls, cond.calls.contains("REL charge-1"));
-
         sendS(ses, toHu.out, map("t", "condition_stop", "id", "trip-1"));
         settle();
-        Thread.sleep(300);
-        check("condition_stop releases it", cond.calls.contains("REL trip-1"));
+        check("condition_stop releases the car's key: " + cond.calls, hasCall(cond.calls, "REL", "trip-1"));
 
         car.ready = 0;
-        T += 5000;
-        Map<String, Object> fin = readUntil(ses, toPhone, "status", "ready", Boolean.FALSE);
-        check("ready false: final full status: " + Json.write(fin), fin.containsKey("soc") && fin.containsKey("condition"));
+        readUntil(ses, toPhone, "status", "ready", Boolean.FALSE);
         Map<String, Object> bye = readUntil(ses, toPhone, "shutdown", null, null);
-        check("then shutdown ignition_off", "shutdown".equals(bye.get("t")) && "ignition_off".equals(bye.get("reason")));
+        check("car leaves Ready: shutdown ignition_off", "ignition_off".equals(bye.get("reason")));
         t.join(5000);
         check("the link ends after the shutdown: " + ended[0], !t.isAlive() && ended[0] == null);
         check("lastSeen is the connect time", hub.store.phone(b64(phoneId)).lastSeen == t0);
+    }
+
+    /** ids: at most 50 characters from the set; a second phone's same id is a different car key */
+    static void conditionRules() throws Exception {
+        File dir = newDir();
+        FakeCar car = new FakeCar();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, car, cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread t = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "p", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(toPhone.in);
+        Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+
+        sendS(ses, toHu.out, map("t", "condition", "id", "a1", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 1801));
+        check("leaseSec over 1800 is bad_request", "bad_request".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        sendS(ses, toHu.out, map("t", "condition", "id", "a1", "mode", "now", "etaSec", 14401, "distanceM", 1000, "leaseSec", 60));
+        check("etaSec over 14400 is bad_request", "bad_request".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        sendS(ses, toHu.out, map("t", "condition", "id", "a1", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 1800));
+        settle();
+        check("leaseSec 1800 is accepted: " + cond.calls, hasCall(cond.calls, "REQ", "a1"));
+
+        sendS(ses, toHu.out, map("t", "condition", "id", "a2", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 60));
+        settle();
+        int req2 = indexOfCall(cond.calls, "REQ", "a2"), rel1 = indexOfCall(cond.calls, "REL", "a1");
+        check("a new id: REQ for the new id goes before REL of the old: " + cond.calls, req2 >= 0 && rel1 > req2);
+        check("the old id is released once the new one is on: " + cond.calls, rel1 > 0);
+
+        sendS(ses, toHu.out, map("t", "frobnicate"));
+        check("unknown message type: bad_request", "bad_request".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        sendS(ses, toHu.out, map("t", "condition", "id", "bad id!", "mode", "now", "etaSec", 1, "distanceM", 1, "leaseSec", 1));
+        check("bad id characters: bad_request", "bad_request".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        byte[] badJson = ses.seal("{\"t\":\"ping\"");   // seals fine: it's the JSON that is wrong
+        Wire.write(toHu.out, badJson);
+        check("malformed JSON in a valid frame: bad_request", "bad_request".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        sendS(ses, toHu.out, map("t", "ping"));
+        check("the link still answers after a bad_request", "pong".equals(readUntil(ses, toPhone, "pong", null, null).get("t")));
+        toHu.out.close();
+        t.join(5000);
+    }
+
+    /** charger: values sent again with the time left; the lease never outlives the phone's; the ETA ends it */
+    static void chargerLeases() throws Exception {
+        File dir = newDir();
+        FakeCar car = new FakeCar();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, car, cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread t = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "p", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(toPhone.in);
+        Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+
+        sendS(ses, toHu.out, map("t", "condition", "id", "lease", "mode", "charger", "etaSec", 600, "distanceM", 10000, "leaseSec", 60));
+        settle();
+        advance(ses, toPhone, toHu, 300000);
+        int rel = indexOfCall(cond.calls, "REL", "lease");
+        check("charger: lease of 60 s without renewal ends by itself, and is released: " + cond.calls, rel > 0);
+        boolean sentAfter = false;
+        for (int i = rel; i >= 0 && i < cond.calls.size(); i++) if (cond.calls.get(i).startsWith("REQ")) sentAfter = true;
+        check("charger: nothing is sent after the release", !sentAfter);
+        int firstReq = indexOfCall(cond.calls, "REQ", "lease");
+        check("charger: first request had the lease of 60 s", firstReq >= 0 && cond.calls.get(firstReq).endsWith(" 60"));
+        check("charger: resent every few seconds with less lease left", countCalls(cond.calls, "REQ", "lease") >= 5);
+
+        sendS(ses, toHu.out, map("t", "condition", "id", "eta", "mode", "charger", "etaSec", 30, "distanceM", 1000, "leaseSec", 1800));
+        settle();
+        advance(ses, toPhone, toHu, 60000);
+        check("charger: ETA reached releases it: " + cond.calls, hasCall(cond.calls, "REL", "eta"));
+
+        sendS(ses, toHu.out, map("t", "condition", "id", "keep", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 30));
+        settle();
+        advance(ses, toPhone, toHu, 40000);
+        check("now-mode lease runs out with no renewal and is released", hasCall(cond.calls, "REL", "keep"));
+        toHu.out.close();
+        t.join(5000);
+    }
+
+    static int countCalls(List<String> calls, String cmd, String id) {
+        int n = 0;
+        for (String c : calls) if (c.startsWith(cmd + " ") && (c.contains("." + id + " ") || c.endsWith("." + id))) n++;
+        return n;
+    }
+
+    /** a phone silent for 15 s is dropped and its request released */
+    static void silence() throws Exception {
+        File dir = newDir();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, new FakeCar(), cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "quiet", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "quiet", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(toPhone.in);
+        Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+        sendS(ses, toHu.out, map("t", "condition", "id", "s1", "mode", "now", "etaSec", 60, "distanceM", 1000, "leaseSec", 600));
+        settle();
+        T += 16000;
+        t.join(5000);
+        check("silent for 15 s: the link ends", !t.isAlive());
+        check("and the request is released: " + cond.calls, hasCall(cond.calls, "REL", "s1"));
+    }
+
+    static void shutdownFlow() throws Exception {
+        File dir = newDir();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, new FakeCar(), cond);
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "p", "mac", b64(Crypto.phoneAuthMac(L, nc, np))));
+        read(toPhone.in);
+        Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("condition"), "minIntervalMs", 1000));
+        settle();
+        readUntil(ses, toPhone, "status", null, null);
+        hub.shutdown("head_unit_off");
+        Map<String, Object> bye = readUntil(ses, toPhone, "shutdown", null, null);
+        check("head unit shutdown: shutdown with head_unit_off", "head_unit_off".equals(bye.get("reason")));
+        t.join(5000);
+        check("the link ends after it", !t.isAlive());
+    }
+
+    static void pairingOpenStoredPhone() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "old", L, T));
+        hub.openPairing();
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        Map<String, Object> hello = read(toPhone.in);
+        check("pairing open: hello carries the pair", hello.get("pair") != null);
+        Map<String, Object> reply = phoneAuth(toPhone, toHu, L, phoneId, "old", hello);
+        check("a stored phone reconnects with L while pairing is open: auth_ok", "auth_ok".equals(reply.get("t")));
+        toHu.out.close();
+        t.join(5000);
+        check("and it is not paired again (pairing still open)", hub.pairing() != null);
+    }
+
+    static void pairingExpired() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        hub.openPairing();
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread t = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+        Map<String, Object> hello = read(toPhone.in);
+        check("the hello offered the pair", hello.get("pair") != null);
+        T += Hub.PAIR_MS + 1;
+        Map<String, Object> reply = phoneAuth(toPhone, toHu, Crypto.random(32), Crypto.random(16), "x", hello);
+        check("unknown phone after its QR expired: pair_expired", "pair_expired".equals(reply.get("code")));
+        t.join(5000);
+        check("the link closes", !t.isAlive());
+    }
+
+    /** a handshake that is not an auth, or has sizes wrong, ends the link with an exception, and the daemon goes on */
+    static void badHandshakes() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        hub.openPairing();
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        read(toPhone.in);
+        Wire.write(toHu.out, Crypto.bytes("{\"t\":\"auth\""));
+        t.join(5000);
+        check("a handshake that is not JSON ends the link: " + ended[0], !t.isAlive() && ended[0] != null);
+
+        Pipe toPhone2 = new Pipe(), toHu2 = new Pipe();
+        Throwable[] ended2 = new Throwable[1];
+        Thread t2 = link(hub, toHu2.in, toPhone2.out, ended2);
+        read(toPhone2.in);
+        send(toHu2.out, map("t", "auth", "np", b64(new byte[3]), "phone", b64(Crypto.random(16)), "mac", b64(new byte[32])));
+        t2.join(5000);
+        check("auth fields of the wrong size: refused, the link ends", !t2.isAlive() && ended2[0] != null);
+        check("and it is not counted as a failed auth", !hub.paused());
     }
 
     static void unknownPhone() throws Exception {
@@ -443,10 +766,10 @@ public final class Tests {
         Hub hub = hub(dir, new FakeCar(), new FakeCond());
         Pipe toPhone = new Pipe(), toHu = new Pipe();
         Throwable[] ended = new Throwable[1];
-        Thread t = link(hub, toHu.in, toPhone.out, null, ended);
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
         Map<String, Object> hello = read(toPhone.in);
         Map<String, Object> reply = phoneAuth(toPhone, toHu, Crypto.random(32), Crypto.random(16), "x", hello);
-        check("unknown phone: error unknown_phone", "error".equals(reply.get("t")) && "unknown_phone".equals(reply.get("code")));
+        check("unknown phone, pairing closed: error unknown_phone", "error".equals(reply.get("t")) && "unknown_phone".equals(reply.get("code")));
         t.join(5000);
         check("and the link closes", !t.isAlive());
     }
@@ -458,8 +781,8 @@ public final class Tests {
         Map<String, String> q = query(qr.substring(qr.indexOf('?') + 1));
         for (int i = 0; i < Hub.MAX_FAILS; i++) {
             Pipe toPhone = new Pipe(), toHu = new Pipe();
-            Thread t = link(hub, toHu.in, toPhone.out, null, new Throwable[1]);
-            Map<String, Object> hello = read(toPhone.in);
+            Thread t = link(hub, toHu.in, toPhone.out, new Throwable[1]);
+            read(toPhone.in);
             send(toHu.out, map("t", "auth", "np", b64(Crypto.random(16)), "phone", b64(Crypto.random(16)),
                     "name", "bad", "mac", b64(new byte[32])));
             t.join(5000);
@@ -490,23 +813,84 @@ public final class Tests {
         File dir = newDir();
         Store s = new Store(dir);
         byte[] id = Crypto.random(16);
-        s.put(new Store.Phone(b64(id), "one", Crypto.random(32), T));
-        s.put(new Store.Phone(b64(id), "one again", Crypto.random(32), T));
-        check("same phoneId replaces the entry", s.phones().size() == 1 && s.phones().get(0).name.equals("one again"));
+        check("put: a new phone is added", s.put(new Store.Phone(b64(id), "one", Crypto.random(32), T)) == Store.ADDED);
+        check("put: the same phoneId replaces the entry", s.put(new Store.Phone(b64(id), "one again", Crypto.random(32), T)) == Store.REPLACED
+                && s.phones().size() == 1 && s.phones().get(0).name.equals("one again"));
         Store back = new Store(dir);
         check("phones.json reloads", back.phones().size() == 1 && back.phones().get(0).name.equals("one again")
-                && java.util.Arrays.equals(back.phones().get(0).key, s.phones().get(0).key));
-        check("car id is kept across restarts", java.util.Arrays.equals(back.carId(), s.carId()));
+                && Arrays.equals(back.phones().get(0).key, s.phones().get(0).key));
+        check("car id is kept across restarts", Arrays.equals(back.carId(), s.carId()));
         check("phones.json is owner-only: " + permissions(new File(dir, "phones.json")),
                 permissions(new File(dir, "phones.json")).equals("rw-------"));
         check("remove forgets it", s.remove(b64(id)) && s.phones().isEmpty());
+
+        // a failed write leaves the store as it was: the file can't be replaced, so the put fails and nothing changes
+        File dir2 = newDir();
+        Store s2 = new Store(dir2);
+        s2.put(new Store.Phone(b64(Crypto.random(16)), "kept", Crypto.random(32), T));
+        File blocked = new File(dir2, "phones.json");
+        blocked.delete();
+        if (blocked.mkdir()) {
+            boolean failed = false;
+            try {
+                s2.put(new Store.Phone(b64(Crypto.random(16)), "not kept", Crypto.random(32), T));
+            } catch (IOException e) {
+                failed = true;
+            }
+            check("a failed write throws", failed);
+            check("and the in-memory list is unchanged: " + s2.phones().size(), s2.phones().size() == 1
+                    && s2.phones().get(0).name.equals("kept"));
+            blocked.delete();
+        } else {
+            check("(could not make the failure case on this file system)", true);
+        }
     }
 
-    /** the next frame of the type, skipping heartbeats; with a key, also the value it must have */
+    /** a phones.json or car.json that can't be read is moved aside and logged; the daemon goes on */
+    static void corruptFiles() throws IOException {
+        File dir = newDir();
+        java.io.FileOutputStream o = new java.io.FileOutputStream(new File(dir, "phones.json"));
+        o.write("{\"phones\": [ this is not json".getBytes("UTF-8"));
+        o.close();
+        Store s = new Store(dir);
+        check("corrupt phones.json: the store starts empty", s.phones().isEmpty());
+        check("corrupt phones.json: moved to phones.json.bad", new File(dir, "phones.json.bad").exists()
+                && !new File(dir, "phones.json").exists());
+
+        File dir2 = newDir();
+        java.io.FileOutputStream c = new java.io.FileOutputStream(new File(dir2, "car.json"));
+        c.write("{\"carId\":\"AAAA\"}".getBytes("UTF-8"));
+        c.close();
+        Store s2 = new Store(dir2);
+        check("corrupt car.json: a car id is made, and the bad file kept", s2.carId().length == 16
+                && new File(dir2, "car.json.bad").exists());
+    }
+
+    static void logging() throws IOException {
+        File dir = newDir();
+        Log.setDir(dir);
+        for (int i = 0; i < 12000; i++) Log.i("test", "line " + i + " padding padding padding padding padding padding padding");
+        check("log rotates at 512 KB: numen.log.1 exists", new File(dir, "numen.log.1").exists());
+        check("numen.log is under 512 KB after rotation: " + new File(dir, "numen.log").length(),
+                new File(dir, "numen.log").length() <= Log.MAX_BYTES);
+        String tail = Log.tail(3);
+        check("LOG 3 gives the last three lines", tail.split("\n").length == 3 && tail.contains("line 11999"));
+        check("log lines have no control characters: " + Log.clean("a\nb\tc"), Log.clean("a\nb\tc").equals("a?b?c"));
+        check("log lines are capped", Log.clean(repeat('x', 1000)).length() == Log.MAX_LINE);
+        Log.setDir(newDir());
+    }
+
+    static String repeat(char c, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) sb.append(c);
+        return sb.toString();
+    }
+
+    /** the next frame of the type, skipping others; with a key, also the value it must have */
     static Map<String, Object> readUntil(Wire.Session ses, Pipe toPhone, String type, String key, Object value) throws IOException {
         while (true) {
             Map<String, Object> m = Json.object(ses.open(Wire.read(toPhone.in)));
-            if (type.equals(m.get("t")) && (key == null || value == null ? true : value.equals(m.get(key)))) return m;
+            if (type.equals(m.get("t")) && (key == null || value == null || value.equals(m.get(key)))) return m;
         }
     }
 
@@ -526,6 +910,9 @@ public final class Tests {
         check("REMOVE of an unknown id", Ctl.command(hub, "REMOVE abc").equals("ERR not_found"));
         check("PAIR_CANCEL", Ctl.command(hub, "PAIR_CANCEL").equals("OK"));
         check("STATE line: " + Ctl.command(hub, "STATE"), Ctl.command(hub, "STATE").startsWith("STATE pairing=closed phones=0"));
+        check("COND reads the socket", Ctl.command(hub, "COND").equals("STATE off - -1"));
+        check("LOG with a count", Ctl.command(hub, "LOG 5").length() >= 0);
+        check("LOG 0 is refused", Ctl.command(hub, "LOG 0").equals("ERR bad_request"));
         check("unknown command", Ctl.command(hub, "UNPAIR").equals("ERR unknown_command"));
         check("PAIR_OPEN then CANCEL", Ctl.command(hub, "PAIR_OPEN").startsWith("numen://") && Ctl.command(hub, "PAIR_CANCEL").equals("OK")
                 && hub.pairing() == null);

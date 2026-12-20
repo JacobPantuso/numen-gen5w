@@ -2,19 +2,30 @@ package numen;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * The head unit's Numen daemon, started by svc/numen.sh as: app_process /system/bin numen.Daemon run.
  *   run       connect out to phones on the car's Wi-Fi and serve the control socket (the default)
  *   methods   print every method on the IHEVService and IBCMService stubs (to find the car's calls)
+ * One link thread per phone address seen in the ARP table (at most four): a phone that is connected doesn't keep another
+ * from pairing.
  */
 public final class Daemon {
-    static final int PORT = 47620;
-    static final long RETRY_MS = 3000;
+    static final int PORT = 47620, MAX_PEERS = 4;
+    static final long RETRY_MS = 3000, CONNECT_MS = 2000;
     static final String DIR = "/data/nemesis/numen";
+
+    /** the link threads by address; guarded by itself */
+    private static final Map<String, Peer> peers = new HashMap<String, Peer>();
 
     private Daemon() {}
 
@@ -31,77 +42,182 @@ public final class Daemon {
         run();
     }
 
-    static void run() throws IOException, InterruptedException {
-        Hub hub = new Hub(new Store(new File(DIR)), new Car.Reflect(), new Cond.Socket(), new Hub.Clock() {
+    static void run() throws IOException {
+        final Hub hub = new Hub(new Store(new File(DIR)), new Car.Reflect(), new Cond.Socket(), new Hub.Clock() {
             public long now() {
                 return System.currentTimeMillis();
             }
         });
+        Log.i("daemon", "started");
+        setup(hub);
         try {
             CtlSocket.start(hub);
-        } catch (IOException e) {
-            log("control socket not started: " + e);
+        } catch (Throwable t) {
+            Log.e("ctl", "control socket not started: " + Log.describe(t));
         }
-        log("started, car " + Base64.encode(hub.store.carId()));
-        int attempt = 0;
+        Runtime.getRuntime().addShutdownHook(new Thread("numen-shutdown") {
+            public void run() {
+                hub.shutdown("head_unit_off");
+                Log.i("daemon", "shutdown: head_unit_off");
+            }
+        });
+        Set<String> seen = new TreeSet<String>();
         while (true) {
             try {
-                if (hub.wantsLink()) {
-                    List<String> ips = Discovery.neighbours();
+                List<String> ips = Discovery.neighbours();
+                Set<String> now = new TreeSet<String>(ips);
+                if (!now.equals(seen)) {
+                    for (String ip : now) if (!seen.contains(ip)) Log.i("discovery", "address found: " + ip);
+                    for (String ip : seen) if (!now.contains(ip)) Log.i("discovery", "address lost: " + ip);
+                    seen = now;
+                }
+                synchronized (peers) {
                     for (String ip : ips) {
-                        if (!hub.wantsLink()) break;
-                        attempt++;
-                        connect(hub, ip, pick(hub.store.phones(), attempt));
+                        if (peers.containsKey(ip)) continue;
+                        if (peers.size() >= MAX_PEERS) {
+                            Log.w("discovery", "more than " + MAX_PEERS + " phone addresses: " + ip + " not followed");
+                            continue;
+                        }
+                        Peer p = new Peer(hub, ip);
+                        peers.put(ip, p);
+                        Thread t = new Thread(p, "numen-peer");
+                        t.setDaemon(true);
+                        t.start();
+                    }
+                    for (Map.Entry<String, Peer> e : peers.entrySet()) {
+                        if (!now.contains(e.getKey())) e.getValue().stop();
                     }
                 }
-            } catch (RuntimeException e) {
-                log("link: " + e);
+            } catch (Throwable t) {
+                Log.e("discovery", Log.describe(t));
             }
-            Thread.sleep(RETRY_MS);
+            sleep(RETRY_MS);
         }
     }
 
-    /** the stored phone the hello names this time: the phones in turn (null while only pairing) */
-    static Store.Phone pick(List<Store.Phone> phones, int attempt) {
-        if (phones.isEmpty()) return null;
-        return phones.get(attempt % phones.size());
-    }
-
-    /** a connection that has not finished its handshake within this is closed (a peer that accepts and says nothing) */
-    static final long HANDSHAKE_MS = 10000;
-
-    private static void connect(Hub hub, String ip, Store.Phone tryPhone) {
-        final Socket s = new Socket();
-        final Link link = new Link(hub);
+    static void sleep(long ms) {
         try {
-            s.connect(new InetSocketAddress(ip, PORT), 2000);
-            Thread dog = new Thread("numen-handshake") {
-                public void run() {
-                    try {
-                        Thread.sleep(HANDSHAKE_MS);
-                        if (!link.authenticated()) s.close();
-                    } catch (Exception ignored) {
-                        // the link ended first
-                    }
-                }
-            };
-            dog.setDaemon(true);
-            dog.start();
-            link.run(s.getInputStream(), s.getOutputStream(), tryPhone);
-        } catch (IOException e) {
-        } catch (RuntimeException e) {
-            log("link error: " + e);
-            // no phone at this address, or the link ended: the next address or the next round
-        } finally {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** one phone address: connects while the address is on the ARP table and the car wants a link */
+    static final class Peer implements Runnable {
+        private final Hub hub;
+        private final String ip;
+        private volatile boolean stopped;
+        private volatile Socket current;
+
+        Peer(Hub hub, String ip) {
+            this.hub = hub;
+            this.ip = ip;
+        }
+
+        public void run() {
             try {
-                s.close();
-            } catch (IOException ignored) {
-                // already closed
+                while (!stopped) {
+                    if (hub.wantsLink()) connectOnce();
+                    for (long slept = 0; slept < RETRY_MS && !stopped; slept += 250) sleep(250);
+                }
+            } catch (Throwable t) {
+                Log.e("link", "peer " + ip + ": " + Log.describe(t));
+            } finally {
+                synchronized (peers) {
+                    if (peers.get(ip) == this) peers.remove(ip);
+                }
+            }
+        }
+
+        /** the address is gone from the ARP table: its link ends now, not when the phone's silence runs out */
+        void stop() {
+            stopped = true;
+            Socket s = current;
+            if (s != null) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                    // closed already
+                }
+            }
+        }
+
+        private void connectOnce() {
+            Socket s = new Socket();
+            current = s;
+            try {
+                try {
+                    s.connect(new InetSocketAddress(ip, PORT), (int) CONNECT_MS);
+                } catch (ConnectException e) {
+                    Log.i("link", "connect " + ip + ": refused");
+                    return;
+                } catch (SocketTimeoutException e) {
+                    Log.i("link", "connect " + ip + ": timeout");
+                    return;
+                } catch (IOException e) {
+                    Log.i("link", "connect " + ip + ": " + Log.describe(e));
+                    return;
+                }
+                if (stopped) return;
+                Log.i("link", "connect " + ip + ": ok");
+                s.setSoTimeout((int) Link.HANDSHAKE_MS);
+                try {
+                    new Link(hub).run(s.getInputStream(), s.getOutputStream(), ip, s);
+                } catch (Throwable t) {
+                    Log.w("link", "link " + ip + " ended: " + Log.describe(t));
+                }
+            } catch (Throwable t) {
+                Log.e("link", "connect " + ip + ": " + Log.describe(t));
+            } finally {
+                current = null;
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                    // already closed
+                }
             }
         }
     }
 
-    static void log(String s) {
-        System.out.println(System.currentTimeMillis() / 1000 + " numen " + s);
+    /**
+     * The setup report, first thing after the start: what the car and the unit say, every car read with its raw value or
+     * its exception, and whether EV Routing's socket answers. Each item is on its own line; none of it is a secret.
+     */
+    static void setup(Hub hub) {
+        Log.i("setup", "package " + Link.PKG + ", model " + Link.MODEL + ", can " + Link.CAN + ", car " + Hub.carName());
+        Log.i("setup", "uid " + uid());
+        for (String p : new String[]{"ro.build.product", "ro.build.product2", "ro.build.product3"}) {
+            Log.i("setup", "prop " + p + " = " + prop(p));
+        }
+        Log.i("setup", "wlan0 " + (new File("/sys/class/net/wlan0").exists() ? "present" : "absent"));
+        List<String> arp = Discovery.wlanReport();
+        if (arp.isEmpty()) Log.i("setup", "arp wlan0: no complete entries");
+        for (String line : arp) Log.i("setup", "arp wlan0 " + line);
+        try {
+            Log.i("setup", "epp.precondition STATE -> " + hub.cond.state());
+        } catch (IOException e) {
+            Log.w("setup", "epp.precondition STATE: no answer (" + Log.describe(e) + ")");
+        }
+        for (String line : hub.car.probe()) Log.i("setup", line);
+        Log.i("setup", "phones stored " + hub.store.phones().size() + " of " + Store.MAX_PHONES);
+    }
+
+    private static String uid() {
+        try {
+            return String.valueOf(Class.forName("android.os.Process").getMethod("myUid").invoke(null));
+        } catch (Throwable t) {
+            return "unknown (" + Log.describe(t) + ")";
+        }
+    }
+
+    /** a system property as ev-routing reads it (android.os.SystemProperties), or a note why it isn't there */
+    static String prop(String name) {
+        try {
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, name);
+            return String.valueOf(v);
+        } catch (Throwable t) {
+            return "not readable (" + Log.describe(t) + ")";
+        }
     }
 }

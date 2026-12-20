@@ -21,6 +21,17 @@ final class Discovery {
         return ips;
     }
 
+    /** the setup report's view of the table: the wlan0 addresses and their flags (hardware addresses are not logged) */
+    static List<String> wlanReport() {
+        List<String> out = new ArrayList<String>();
+        for (String line : read(ARP).split("\n")) {
+            String[] f = line.trim().split("\\s+");
+            if (f.length < 6 || !f[5].equals(DEV) || f[0].equals("IP")) continue;
+            out.add(f[0] + " flags " + f[2] + (f[2].equals("0x0") || f[3].equals("00:00:00:00:00:00") ? " (incomplete)" : ""));
+        }
+        return out;
+    }
+
     /** lines: IP HW-type Flags HW-address Mask Device; keeps wlan0 entries with flags set and a real address */
     static List<String> parseArp(String text) {
         List<String> ips = new ArrayList<String>();

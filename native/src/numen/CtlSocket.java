@@ -26,8 +26,13 @@ final class CtlSocket {
                             }
                         }.start();
                     } catch (Throwable t) {
-                        Daemon.log("control socket stopped: " + t);
-                        return;
+                        // an accept error is logged and the loop goes on: the control socket stays up
+                        Log.e("ctl", "control socket accept: " + Log.describe(t));
+                        try {
+                            Thread.sleep(200);
+                        } catch (InterruptedException ignored) {
+                            return;
+                        }
                     }
                 }
             }
@@ -52,7 +57,7 @@ final class CtlSocket {
             o.write((reply + "\n").getBytes("UTF-8"));
             o.flush();
         } catch (Throwable t) {
-            Daemon.log("control socket: " + t);
+            Log.w("ctl", "control socket: " + Log.describe(t));
         } finally {
             try {
                 c.close();
