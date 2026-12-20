@@ -19,11 +19,17 @@ import java.util.concurrent.TimeUnit;
 final class Link {
     static final int VERSION = 1;
     static final String PKG = "1.0.0", MODEL = "CEEV", CAN = "250818";
-    static final long HEARTBEAT_MS = 5000, SILENCE_MS = 30000, CHECK_MS = 250, STATE_MS = 2000, RESEND_MS = 5000;
+    static final long HEARTBEAT_MS = 5000, CHECK_MS = 250, STATE_MS = 2000, RESEND_MS = 5000;
     static final String[] GROUPS = {"soc", "packTemp", "range", "charging", "body", "occupancy", "condition"};
 
     private final Hub hub;
     private final Hub.Clock clock;
+    private volatile boolean authed;
+
+    /** true once auth_ok has been sent: the daemon drops a connection that has not got this far in time */
+    boolean authenticated() {
+        return authed;
+    }
     private static final Object CLOSED = new Object();
 
     Link(Hub hub) {
@@ -57,7 +63,7 @@ final class Link {
         byte[] mac = Base64.decode(str(auth, "mac"));
         if (np.length != 16 || phoneId.length != 16) throw new IOException("auth sizes");
         String id = Base64.encode(phoneId);
-        String name = str(auth, "name") == null ? "iPhone" : str(auth, "name");
+        String name = str(auth, "name") == null ? "iPhone" : str(auth, "name").replaceAll("\\p{Cntrl}", "?");
         if (name.length() > 64) name = name.substring(0, 64);
 
         byte[] k;
@@ -86,13 +92,14 @@ final class Link {
         }
         if (!Crypto.same(Crypto.phoneAuthMac(k, nc, np), mac)) {
             hub.authFailed();
-            Daemon.log("auth failed from " + name);
+            Daemon.log("auth failed");
             return;
         }
         Map<String, Object> ok = new LinkedHashMap<String, Object>();
         ok.put("t", "auth_ok");
         ok.put("mac", Base64.encode(Crypto.carAuthMac(k, nc, np)));
         Wire.write(out, Crypto.bytes(Json.write(ok)));
+        authed = true;
 
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(k, nc, np), Wire.DIR_CAR, Wire.DIR_PHONE);
         long now = clock.now();
@@ -161,7 +168,7 @@ final class Link {
         private final Map<String, String> last = new HashMap<String, String>();
         private boolean subscribed, wasReady;
         private String[] fields = GROUPS;
-        private long minInterval = 1000, lastStatus, lastSent, lastHeard, stateAt;
+        private long minInterval = 1000, lastStatus, lastSent, stateAt;
         private Map<String, Object> cond = offCondition();
         private Charge charge;
 
@@ -202,18 +209,27 @@ final class Link {
             reader.setDaemon(true);
             reader.start();
             long now = hub.clock.now();
-            lastHeard = lastSent = now;
+            lastSent = now;
             wasReady = hub.car.ready() == 1;
+            try {
+                loop();
+            } finally {
+                // the link is gone: a charge the phone asked for ends now, not when its lease runs out
+                if (charge != null) release(charge.id);
+                charge = null;
+            }
+        }
+
+        private void loop() throws IOException {
+            long now;
             while (true) {
                 Object m = poll();
                 now = hub.clock.now();
                 if (m == CLOSED) return;
                 if (m != null) {
-                    lastHeard = now;
                     if (!message((Map<?, ?>) m)) return;
                 }
                 if (hub.store.phone(phone.id) == null) return;   // removed by the control socket
-                if (now - lastHeard > SILENCE_MS) return;
                 int ready = hub.car.ready();
                 if (wasReady && ready == 0) {
                     // the final full status, then the shutdown; the car is leaving Ready
@@ -292,7 +308,10 @@ final class Link {
                 error("setting_off", id);
                 return;
             }
-            if (charge != null && !charge.id.equals(id)) release(charge.id);
+            if (charge != null && !charge.id.equals(id)) {
+                release(charge.id);
+                charge = null;
+            }
             Charge c = new Charge(id, mode, now, etaSec, distanceM, leaseSec);
             String err = request(c, now);
             if (err != null) {
@@ -405,13 +424,10 @@ final class Link {
             Map<String, Object> s = statusValues();
             Map<String, Object> changed = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, Object> e : s.entrySet()) {
-                String v = Json.write(e.getValue());
-                if (fin || !v.equals(last.get(e.getKey()))) {
-                    changed.put(e.getKey(), e.getValue());
-                    last.put(e.getKey(), v);
-                }
+                if (fin || !Json.write(e.getValue()).equals(last.get(e.getKey()))) changed.put(e.getKey(), e.getValue());
             }
             if (changed.isEmpty() || (!fin && now - lastStatus < minInterval)) return;
+            for (Map.Entry<String, Object> e : changed.entrySet()) last.put(e.getKey(), Json.write(e.getValue()));
             Map<String, Object> msg = new LinkedHashMap<String, Object>();
             msg.put("t", "status");
             msg.putAll(changed);

@@ -67,12 +67,30 @@ public final class Daemon {
         return phones.get(attempt % phones.size());
     }
 
+    /** a connection that has not finished its handshake within this is closed (a peer that accepts and says nothing) */
+    static final long HANDSHAKE_MS = 10000;
+
     private static void connect(Hub hub, String ip, Store.Phone tryPhone) {
-        Socket s = new Socket();
+        final Socket s = new Socket();
+        final Link link = new Link(hub);
         try {
             s.connect(new InetSocketAddress(ip, PORT), 2000);
-            new Link(hub).run(s.getInputStream(), s.getOutputStream(), tryPhone);
+            Thread dog = new Thread("numen-handshake") {
+                public void run() {
+                    try {
+                        Thread.sleep(HANDSHAKE_MS);
+                        if (!link.authenticated()) s.close();
+                    } catch (Exception ignored) {
+                        // the link ended first
+                    }
+                }
+            };
+            dog.setDaemon(true);
+            dog.start();
+            link.run(s.getInputStream(), s.getOutputStream(), tryPhone);
         } catch (IOException e) {
+        } catch (RuntimeException e) {
+            log("link error: " + e);
             // no phone at this address, or the link ended: the next address or the next round
         } finally {
             try {
