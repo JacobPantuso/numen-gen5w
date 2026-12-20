@@ -70,28 +70,36 @@ final class Link {
         String name = str(auth, "name") == null ? "iPhone" : str(auth, "name").replaceAll("\\p{Cntrl}", "?");
         if (name.length() > 64) name = name.substring(0, 64);
 
-        // the key: a stored phone uses L (also while pairing is open); an unknown phone uses s while pairing is open
+        // the key: a stored phone checks L (also while pairing is open) and, while pairing is open, s: a match on s
+        // re-pairs (same phoneId, the entry is replaced). An unknown phone uses s while pairing is open.
         Store.Phone stored = hub.store.phone(id);
         Hub.Pairing open = hub.pairing();
+        boolean newPhone = stored == null, repair = false;
         byte[] k;
-        if (stored != null) {
-            k = stored.key;
-        } else if (open != null) {
+        if (newPhone) {
+            if (open == null) {
+                String why = pairing != null ? (hub.paused() ? "pair_paused" : "pair_expired") : "unknown_phone";
+                Log.w("link", "auth refused from " + peer + ": " + why + " (phone " + Hub.shortId(id) + ")");
+                error(out, why, null);
+                return;
+            }
             if (hub.store.full()) {
                 Log.w("pair", "auth refused from " + peer + ": full (4 phones)");
                 error(out, "full", null);
                 return;
             }
             k = open.s;
+            if (!Crypto.same(Crypto.phoneAuthMac(k, nc, np), mac)) {
+                hub.authFailed("pair mismatch (the phone's key is not the QR's)");
+                return;
+            }
+        } else if (Crypto.same(Crypto.phoneAuthMac(stored.key, nc, np), mac)) {
+            k = stored.key;
+        } else if (open != null && Crypto.same(Crypto.phoneAuthMac(open.s, nc, np), mac)) {
+            k = open.s;
+            repair = true;
         } else {
-            String why = pairing != null ? (hub.paused() ? "pair_paused" : "pair_expired") : "unknown_phone";
-            Log.w("link", "auth refused from " + peer + ": " + why + " (phone " + Hub.shortId(id) + ")");
-            error(out, why, null);
-            return;
-        }
-        boolean newPhone = stored == null;
-        if (!Crypto.same(Crypto.phoneAuthMac(k, nc, np), mac)) {
-            hub.authFailed(newPhone ? "pair mismatch (the phone's key is not the QR's)" : "bad mac from a stored phone");
+            hub.authFailed("bad mac from a stored phone");
             return;
         }
         Map<String, Object> ok = new LinkedHashMap<String, Object>();
@@ -99,12 +107,13 @@ final class Link {
         ok.put("mac", Base64.encode(Crypto.carAuthMac(k, nc, np)));
         Wire.write(out, Crypto.bytes(Json.write(ok)));
         authed = true;
-        Log.i("link", "auth ok: " + (newPhone ? "new phone, pairing" : "stored phone " + stored.name) + " (" + Hub.shortId(id) + ")");
+        Log.i("link", "auth ok: " + (newPhone ? "new phone, pairing" : repair ? "re-pairing " + stored.name
+                : "stored phone " + stored.name) + " (" + Hub.shortId(id) + ")");
 
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(k, nc, np), Wire.DIR_CAR, Wire.DIR_PHONE);
         long now = hub.clock.now();
         Store.Phone phone;
-        if (newPhone) {
+        if (newPhone || repair) {
             Store.Phone ph = new Store.Phone(id, name, Crypto.linkKey(open.s, nc, np, carId, phoneId), now);
             int how;
             try {
@@ -120,6 +129,7 @@ final class Link {
             }
             hub.stored(ph, how);
             hub.endPairing(open, ph, how);
+            if (repair) Log.i("pair", "re-paired " + ph.name + " (" + Hub.shortId(id) + ")");
             Map<String, Object> paired = new LinkedHashMap<String, Object>();
             paired.put("t", "paired");
             paired.put("car", Base64.encode(carId));

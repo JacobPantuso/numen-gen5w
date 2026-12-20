@@ -41,6 +41,9 @@ public final class Tests {
         shutdownFlow();
         pairingOpenStoredPhone();
         pairingExpired();
+        repairWhilePairing();
+        repairRejectedWhenClosed();
+        fullStoreNoPairing();
         badHandshakes();
         unknownPhone();
         authLockout();
@@ -95,6 +98,11 @@ public final class Tests {
     static final class Pipe {
         private static final int EOF = -1;
         private final LinkedBlockingQueue<Integer> q = new LinkedBlockingQueue<Integer>();
+
+        /** true when nothing has been written to the pipe (and not read yet) */
+        boolean nothingSent() {
+            return q.isEmpty();
+        }
 
         static int take(LinkedBlockingQueue<Integer> q) throws IOException {
             try {
@@ -722,6 +730,69 @@ public final class Tests {
         toHu.out.close();
         t.join(5000);
         check("and it is not paired again (pairing still open)", hub.pairing() != null);
+    }
+
+    /** protocol.md step 2: a stored phone whose auth matches s while pairing is open re-pairs (same entry, new L) */
+    static void repairWhilePairing() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        byte[] phoneId = Crypto.random(16);
+        byte[] oldL = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "old", oldL, T));
+        String qr = hub.openPairing();
+        byte[] s = Base64.decode(query(qr.substring(qr.indexOf('?') + 1)).get("s"));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "new",
+                "mac", b64(Crypto.phoneAuthMac(s, nc, np))));
+        Map<String, Object> ok = read(toPhone.in);
+        check("re-pair: a stored phone's auth over s is accepted while pairing is open", "auth_ok".equals(ok.get("t")));
+        Wire.Session ses = new Wire.Session(Crypto.sessionKey(s, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
+        Map<String, Object> paired = Json.object(ses.open(Wire.read(toPhone.in)));
+        check("re-pair: the first session frame is paired", "paired".equals(paired.get("t")));
+        Store.Phone now = hub.store.phone(b64(phoneId));
+        check("re-pair: the same entry, now keyed by the new L", now != null && now.name.equals("new")
+                && Arrays.equals(now.key, Crypto.linkKey(s, nc, np, hub.store.carId(), phoneId)));
+        check("re-pair: still one phone", hub.store.phones().size() == 1);
+        check("re-pair: pairing is single use", hub.pairing() == null);
+        toHu.out.close();
+        t.join(5000);
+    }
+
+    /** with four phones stored, pairing cannot open at all, so a re-pair never needs a fifth slot */
+    static void fullStoreNoPairing() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        for (int i = 0; i < 4; i++) hub.store.put(new Store.Phone(b64(Crypto.random(16)), "p" + i, Crypto.random(32), T));
+        check("full: PAIR_OPEN refuses with four phones stored", "ERR full".equals(hub.openPairing()));
+        check("full: no pairing is open", hub.pairing() == null);
+    }
+
+    /** protocol.md step 2: with pairing closed a stored phone's auth over s is refused and the entry keeps its L */
+    static void repairRejectedWhenClosed() throws Exception {
+        File dir = newDir();
+        Hub hub = hub(dir, new FakeCar(), new FakeCond());
+        byte[] phoneId = Crypto.random(16);
+        byte[] L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "old", L, T));
+        String qr = hub.openPairing();
+        byte[] s = Base64.decode(query(qr.substring(qr.indexOf('?') + 1)).get("s"));
+        hub.cancelPairing();
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Throwable[] ended = new Throwable[1];
+        Thread t = link(hub, toHu.in, toPhone.out, ended);
+        Map<String, Object> hello = read(toPhone.in);
+        byte[] nc = unb64(hello.get("nc"));
+        byte[] np = Crypto.random(16);
+        send(toHu.out, map("t", "auth", "np", b64(np), "phone", b64(phoneId), "name", "old",
+                "mac", b64(Crypto.phoneAuthMac(s, nc, np))));
+        t.join(5000);
+        check("closed pairing: the link ends with no reply to the phone", !t.isAlive() && toPhone.nothingSent());
+        check("closed pairing: the entry keeps its L", Arrays.equals(hub.store.phone(b64(phoneId)).key, L));
     }
 
     static void pairingExpired() throws Exception {
