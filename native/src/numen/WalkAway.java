@@ -47,6 +47,7 @@ final class WalkAway {
     WalkAway(File setting) {
         this.setting = setting;
         enabled = setting != null && "1".equals(Discovery.read(setting.getPath()).trim());
+        if (setting != null) Managers.walkAwayOn = enabled;
     }
 
     boolean enabled() {
@@ -58,6 +59,8 @@ final class WalkAway {
         enabled = on;
         Log.i("walkaway", on ? "turned on" : "turned off");
         if (setting == null) return true;
+        Managers.walkAwayOn = on;
+        Managers.bodyChanged();   // the phones hear the new setting at once
         try {
             FileOutputStream o = new FileOutputStream(setting);
             try {

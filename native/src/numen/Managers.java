@@ -34,8 +34,10 @@ final class Managers {
     private static volatile Object bcm;
     /** told on every door, lock or window change (Hub.bodyChanged), so the phones hear it at once */
     static volatile Runnable onBody;
+    /** the head unit's walk-away lock setting, sent read-only in body so Numen can stand its own down */
+    static volatile boolean walkAwayOn;
 
-    private static void bodyChanged() {
+    static void bodyChanged() {
         Runnable r = onBody;
         if (r == null) return;
         try {
@@ -199,6 +201,7 @@ final class Managers {
         b.put("windows", java.util.Arrays.<Object>asList(rhd ? astWin : drvWin, rhd ? drvWin : astWin, open(w[2]), open(w[3])));
         b.put("sunroof", sunroof());
         b.put("driverSide", rhd ? "right" : "left");
+        b.put("walkAwayLock", Boolean.valueOf(walkAwayOn));
         return b;
     }
 
