@@ -7,4 +7,8 @@ mkdir -p /data/nemesis/numen
 chmod 700 /data/nemesis/numen
 CLASSPATH=$D/bin/numen.jar
 export CLASSPATH
+# walk-away lock reads each phone's Wi-Fi signal with this (native/rssi)
+chmod 755 $D/bin/numen-rssi
+NUMEN_RSSI=$D/bin/numen-rssi
+export NUMEN_RSSI
 exec app_process /system/bin numen.Daemon run

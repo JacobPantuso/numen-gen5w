@@ -42,7 +42,7 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.0.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition"]}`
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.0.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
    `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
 2. Phone → head unit, `auth`:
    `{"t":"auth","np":"<b64 16 bytes>","phone":"<b64 phoneId>","name":"Jacob's iPhone","mac":"<b64 HMAC(K, "numen-auth-p" ‖ nc ‖ np)>"}`
@@ -88,6 +88,13 @@ Head unit → phone:
   - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number (Gen5W: the lowest cell only, max null)
   - `charging`: `{"plugged":bool,"plug":"ac"|"dc"|null,"active":bool,"powerKw":number,"minToFull":int,"limitAc":int,"limitDc":int}`
     (Gen5W: `plugged` and `plug` only while charging, null otherwise; `powerKw` null)
+  - `energy`: `{"odometerKm":39592.8,"packEnergyWh":37388,"capacityWh":77400}` (numen.link 1.7.0 and later). Odometer in
+    0.1 km steps (converted on a miles car); packEnergyWh is the pack's remaining energy (HEV ENERGYMAP_1000MS, 2 Wh a
+    step), not yet checked across a drive; capacityWh the usable capacity. Each null when unread.
+  - `trip`: `{"driveWh":int,"climateWh":int,"electronicsWh":int,"batteryCareWh":int,"regenWh":int}` (numen.link 1.7.0
+    and later): the car's per-trip energy sums, scaled as the stock EV app does on CAN DB generation 2+ (ccNC EV
+    EvData.energy()). driveWh is net of regen and can be negative. When they reset (READY, end of drive, trip reset) is
+    not yet confirmed. Each null when unread.
   - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool,"windows":[fl,fr,rl,rr],"sunroof":bool,"driverSide":"left"|"right","walkAwayLock":bool}`
     `doors` and `windows` are by position. `driverSide` says which front is the driver's, so the phone can label
     them Driver and Passenger (numen.link 1.6.0 and later; older head units leave it out: assume `left`).

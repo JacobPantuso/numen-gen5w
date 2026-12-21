@@ -27,16 +27,19 @@ inputs and the outputs of this code, for the iOS side to check against.
 `PAIR_OPEN` (the QR payload, or `ERR not_park|full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
 `STATE` (pairing, counts), `COND` (the warming STATE line), `FEATURES` (JSON: when the warming state last changed, and
 when battery level, charging and doors and trunk last went to a phone and whether the car had a value), `WALKAWAY [on|off]`
-(`WALKAWAY on=0|1 state=<word> lastLock=<ms>`; see Walk-away lock below), `LOG [n]` (the last n
+(`WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|-`, also `WALKAWAY line <dBm>`; see Walk-away lock below), `LOG [n]` (the last n
 lines, default 200, at most 500).
 
 ## Walk-away lock
 
 Off by default; the Walk-Away Lock row on the Features card turns it on (kept in `/data/nemesis/numen/walkaway`). It arms
 when the car leaves READY, and locks the car (BCMManager.lockDoor) once a door has been opened and shut since, every door
-and the tailgate are shut, the car reads unlocked, and every phone that had a Numen link this power cycle has stopped
-answering pings on the head unit's Wi-Fi for 5 s (counted from the last door shutting at the earliest). Unlocking re-arms
-it. A daemon that starts with the car already off doesn't arm. Logged under `walkaway`.
+and the tailgate are shut, the car reads unlocked, and the phone walked away, by its Wi-Fi signal at the head unit's
+access point (bin/numen-rssi, from native/rssi: Broadcom's per-station RSSI, read after a ping so it is fresh). Smoothed
+(median of 3, 0.6 moving average), the signal at or below the line (`WALKAWAY line <dBm>`, default -70) for 3 s, or 6 dB
+past it for 1 s, locks. A phone that goes silent locks only if its signal was already within 10 dB of the line; one that
+vanishes while strong (the access point or its Wi-Fi went down) never does. Every clock starts at the last door shutting at
+the earliest. Unlocking re-arms it. A daemon that starts with the car already off doesn't arm. Logged under `walkaway`.
 
 ## First setup logs
 

@@ -78,6 +78,12 @@ interface Car {
         static final int DISPLAY_SOC = 0x19, ELECTRIC_DTE = 0x9, TOTAL_DTE = 0xb, TRIP_UNIT = 0xc,
                 CHARGING_REM_TIME = 0x15, STD_CHA = 0x1c, FAST_CHARGING = 0x28, TARGET_SOC_SLOW = 0x22,
                 TARGET_SOC_QUICK = 0x23;
+        // energy: ODOMETER (0.1 of the car's distance unit; 395928 = 39,592.8 km on Jacob's km car), ENERGYMAP_1000MS
+        // (remaining pack energy, 2 Wh a step like BMS_EVENERGYCAPA; to be confirmed on a drive)
+        static final int ODOMETER = 0x1f, ENERGYMAP = 0x31, EVENERGYCAPA = 0x35;
+        // trip: the stock EV app's per-trip sums on CAN DB generation 2+ (ccNC EV EvData.energy())
+        static final int MOT1_WH = 0x47, MOT2_WH = 0x48, CLIMATE_WH = 0x42, LDC_LOAD = 0x49, BATHEAT_SUM = 0x44,
+                DATC_BAT_WH = 0x34, GEN1_WH = 0x59, GEN2_WH = 0x5a;
 
         public List<String> caps() {
             List<String> c = new ArrayList<String>();
@@ -88,6 +94,8 @@ interface Car {
             }
             if (Managers.hasCluster()) c.add("packTemp");
             if (Managers.hasBody()) c.add("body");
+            if (hevStatus(ODOMETER) >= 0) c.add("energy");
+            if (hevStatus(MOT1_WH) >= 0) c.add("trip");
             return c;
         }
 
@@ -100,7 +108,47 @@ interface Car {
             v.put("charging", charging(hevStatus(FAST_CHARGING), hevStatus(STD_CHA), hevStatus(CHARGING_REM_TIME),
                     hevStatus(TARGET_SOC_SLOW), hevStatus(TARGET_SOC_QUICK)));
             v.put("body", Managers.body());
+            v.put("energy", energy(hevStatus(ODOMETER), hevStatus(TRIP_UNIT), hevStatus(ENERGYMAP), hevStatus(EVENERGYCAPA)));
+            v.put("trip", trip(hevStatus(MOT1_WH), hevStatus(MOT2_WH), hevStatus(CLIMATE_WH), hevStatus(LDC_LOAD),
+                    hevStatus(BATHEAT_SUM), hevStatus(DATC_BAT_WH), hevStatus(GEN1_WH), hevStatus(GEN2_WH)));
             return v;
+        }
+
+        /** {odometerKm, packEnergyWh, capacityWh}, each null when unread or out of range; null when none is read */
+        static Map<String, Object> energy(int odo, int unit, int energyMap, int capa) {
+            Map<String, Object> e = new LinkedHashMap<String, Object>();
+            Double km = null;
+            if (odo >= 0 && odo < 50000000) km = Math.round((unit == 2 ? odo * 1.609344 : odo) * 10) / 100.0;   // 0.1 a step
+            e.put("odometerKm", km);
+            e.put("packEnergyWh", energyMap > 0 && energyMap <= 100000 ? Integer.valueOf(energyMap * 2) : null);
+            e.put("capacityWh", capa >= 500 && capa <= 100000 ? Integer.valueOf(capa * 2) : null);
+            for (Object o : e.values()) if (o != null) return e;
+            return null;
+        }
+
+        /** the stock EV app's (and ccNC EV's) per-trip energy in Wh; each null when unread; null when none is read */
+        static Map<String, Object> trip(int m1, int m2, int climate, int ldc, int heat, int datc, int g1, int g2) {
+            Map<String, Object> t = new LinkedHashMap<String, Object>();
+            Integer s1 = signed16(m1), s2 = signed16(m2);
+            t.put("driveWh", s1 != null && s2 != null ? Integer.valueOf(s1 + s2) : null);
+            t.put("climateWh", u16(climate));
+            t.put("electronicsWh", u16(ldc) == null || ldc == 0xff ? null : Integer.valueOf(ldc * 10));
+            t.put("batteryCareWh", u16(heat) == null && u16(datc) == null ? null
+                    : Integer.valueOf(Math.max(0, u16(heat) == null ? 0 : heat) * 100 + (u16(datc) == null ? 0 : datc)));
+            t.put("regenWh", u16(g1) == null && u16(g2) == null ? null
+                    : Integer.valueOf((u16(g1) == null ? 0 : g1) + (u16(g2) == null ? 0 : g2)));
+            for (Object o : t.values()) if (o != null) return t;
+            return null;
+        }
+
+        static Integer u16(int v) {
+            return v < 0 || v > 0xffff ? null : Integer.valueOf(v);
+        }
+
+        static Integer signed16(int v) {
+            Integer u = u16(v);
+            if (u == null) return null;
+            return u >= 0x8000 ? u - 0x10000 : u;
         }
 
         /** the battery level in %: the car sends 0.5 % steps, 0..200; else null */
@@ -166,6 +214,11 @@ interface Car {
                     + Managers.packTempMinC() + " C" : "unavailable"));
             out.add("car body: " + (Managers.hasBody() ? Json.write(Managers.body()) : "unavailable"));
             out.add("car occupancy: not found (no call known yet)");
+            out.add("car energy ODOMETER / ENERGYMAP / EVENERGYCAPA: raw " + hevStatus(ODOMETER) + " / " + hevStatus(ENERGYMAP)
+                    + " / " + hevStatus(EVENERGYCAPA));
+            out.add("car trip 47/48/42/49/44/34/59/5a: raw " + hevStatus(MOT1_WH) + " " + hevStatus(MOT2_WH) + " "
+                    + hevStatus(CLIMATE_WH) + " " + hevStatus(LDC_LOAD) + " " + hevStatus(BATHEAT_SUM) + " "
+                    + hevStatus(DATC_BAT_WH) + " " + hevStatus(GEN1_WH) + " " + hevStatus(GEN2_WH));
             return out;
         }
 

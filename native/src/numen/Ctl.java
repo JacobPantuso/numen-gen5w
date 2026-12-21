@@ -5,7 +5,7 @@ import java.io.IOException;
 /**
  * The control commands the Numen screen sends on numen.ctl (one line each; the reply is text up to the end of the
  * connection, one line for all but LOG). The socket itself is CtlSocket.
- *   PAIR_OPEN, PAIR_CANCEL, PHONES, REMOVE <id>, STATE, COND, FEATURES, WALKAWAY [on|off], LOG [n]
+ *   PAIR_OPEN, PAIR_CANCEL, PHONES, REMOVE <id>, STATE, COND, FEATURES, WALKAWAY [on|off|line <dBm>], LOG [n]
  */
 final class Ctl {
     static final int LOG_DEFAULT = 200, LOG_MAX = 500;
@@ -31,6 +31,15 @@ final class Ctl {
             if (f[0].equals("WALKAWAY") && f.length == 1) return hub.walkAway.status();
             if (f[0].equals("WALKAWAY") && f.length == 2 && (f[1].equals("on") || f[1].equals("off"))) {
                 return hub.walkAway.setEnabled(f[1].equals("on")) ? hub.walkAway.status() : "ERR store";
+            }
+            if (f[0].equals("WALKAWAY") && f.length == 3 && f[1].equals("line")) {
+                int v;
+                try {
+                    v = Integer.parseInt(f[2]);
+                } catch (NumberFormatException e) {
+                    return "ERR bad_request";
+                }
+                return hub.walkAway.setLine(v) ? hub.walkAway.status() : "ERR store";
             }
             if (f[0].equals("LOG") && (f.length == 1 || f.length == 2)) {
                 int n = LOG_DEFAULT;
