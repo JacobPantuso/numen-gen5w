@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nemesis.numen"
     android:versionCode="1"
-    android:versionName="1.1.0">
+    android:versionName="1.8.0">
 
     <!-- The Numen screen: pairing, phones, conditioning and the log. It talks to the daemon only through numen.ctl. -->
     <application

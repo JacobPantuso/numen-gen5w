@@ -5,15 +5,17 @@ name=Numen
 type=application,service
 package-version=1.8.0
 favicon=icon.png
-changelog="Walk-away lock, doors, energy and trip totals for Numen"
+changelog="Walk-away lock, doors, energy and trip totals"
 short-desc="Connects the Numen iPhone app to this car."
 os=any
 models=any
 postinstall=scripts/post.sh
 
 ; The head unit's side of the Numen link (docs/protocol.md). The daemon connects out to the phone on the car's Wi-Fi
-; (TCP 47620) and never opens a port on the network. Its only car writes are battery warming (native/src/numen/Warm.java):
-; the calls the car's own navigation makes, started only while the car isn't already warming. No other package needed.
+; (TCP 47620) and never opens a port on the network. Its car writes are battery warming (native/src/numen/Warm.java):
+; the calls the car's own navigation makes, started only while the car isn't already warming; and, only when the owner
+; turns Walk-Away Lock on, locking the doors (BCMManager.lockDoor, native/src/numen/WalkAway.java). Off by default.
+; No other package needed.
 ; Its control socket numen.ctl (root, system, and the Numen app's uid) is for the Numen screen.
 [service.0]
 name=daemon

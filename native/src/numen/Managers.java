@@ -16,7 +16,7 @@ import java.lang.reflect.Method;
  * BCMDoorListener and BCMWindowListener, which send the whole state when added and then each change. Their values are
  * the framework's BCMConstants: DoorLocationType 1 front left .. 4 rear right, 5 trunk, 6 hood; DoorOpenedState 0 closed,
  * 1 open; DoorUnlockState 0 locked, 1 unlocked; WindowOpenStatus 0 closed, 1 open (driver, passenger, rear left, rear
- * right). Read-only: nothing here writes to the car.
+ * right). The one car write here is lockDoor, for walk-away lock (WalkAway); everything else only reads.
  */
 final class Managers {
     static final long ASK_MS = 10000, FRESH_MS = 60000;
@@ -32,6 +32,11 @@ final class Managers {
     private static final int[] windows = {-1, -1, -1, -1};
     private static volatile int lock = -1;
     private static volatile Object bcm;
+    /** the BCM manager and which of its listeners are in: a retry adds only what is missing, never a second listener */
+    private static Object bcmMgr;
+    private static boolean doorAdded, windowAdded;
+    /** counts the BCM's door-open events (a door, the tailgate or the hood), so a quick open and shut is never missed */
+    static volatile int doorOpens;
     /** told on every door, lock or window change (Hub.bodyChanged), so the phones hear it at once */
     static volatile Runnable onBody;
     /** the head unit's walk-away lock setting, sent read-only in body so Numen can stand its own down */
@@ -85,16 +90,13 @@ final class Managers {
         }
     }
 
-    /** told when a manager comes up late (the car's services start after the daemon on a cold boot): the caps changed */
-    static volatile Runnable onCaps;
     /** a failed first try is logged once, not on every retry */
     private static boolean warnedGear, warnedCluster, warnedBody;
     static final long RETRY_MS = 5000, RETRY_FOR_MS = 10 * 60 * 1000;
 
     /**
      * On a cold boot the daemon starts before the car's BCM, cluster and PGS services, and the first try fails: try the
-     * missing ones again every RETRY_MS for RETRY_FOR_MS. One that comes up changes what the car can read, so the phones
-     * are told (onCaps) to reconnect and get the new caps in hello.
+     * missing ones again every RETRY_MS for RETRY_FOR_MS. Daemon's caps watch reconnects the phones when the caps grow.
      */
     private static void retry(final Context ctx, final android.os.Handler h, final long waited) {
         if (pgs != null && cluster && body) return;
@@ -104,28 +106,17 @@ final class Managers {
         }
         h.postDelayed(new Runnable() {
             public void run() {
-                boolean more = false;
                 if (pgs == null) gear(ctx);
                 if (!cluster) {
                     battery(ctx);
                     if (cluster) {
                         Log.i("car", "cluster battery info up after " + (waited + RETRY_MS) / 1000 + " s");
-                        more = true;
                     }
                 }
                 if (!body) {
                     body(ctx);
                     if (body) {
                         Log.i("car", "doors and windows up after " + (waited + RETRY_MS) / 1000 + " s");
-                        more = true;
-                    }
-                }
-                Runnable r = onCaps;
-                if (more && r != null) {
-                    try {
-                        r.run();
-                    } catch (Throwable e) {
-                        Log.w("car", "caps change not passed on: " + Log.describe(e));
                     }
                 }
                 retry(ctx, h, waited + RETRY_MS);
@@ -163,7 +154,7 @@ final class Managers {
                     }
                     if (data != null) {
                         battery = data.clone();
-                        batteryAt = System.currentTimeMillis();
+                        batteryAt = android.os.SystemClock.elapsedRealtime();
                     }
                 }
             });
@@ -188,14 +179,16 @@ final class Managers {
     private static void body(Context ctx) {
         try {
             Class<?> k = Class.forName("com.hkmc.bcm.BCMManager");
-            Object m = k.getConstructor(Context.class).newInstance(ctx);
-            k.getMethod("addDoorListener", com.hkmc.bcm.BCMDoorListener.class).invoke(m, new com.hkmc.bcm.BCMDoorListener() {
+            if (bcmMgr == null) bcmMgr = k.getConstructor(Context.class).newInstance(ctx);
+            Object m = bcmMgr;
+            if (!doorAdded) k.getMethod("addDoorListener", com.hkmc.bcm.BCMDoorListener.class).invoke(m, new com.hkmc.bcm.BCMDoorListener() {
                 @Override
                 public void onDoorStateChanged(int door, int state) {
                     if (door >= 1 && door <= 6) {
                         synchronized (doors) {
                             doors[door] = state == 0 || state == 1 ? state : -1;
                         }
+                        if (state == 1) doorOpens++;
                         bodyChanged();
                     }
                 }
@@ -206,7 +199,8 @@ final class Managers {
                     bodyChanged();
                 }
             });
-            k.getMethod("addWindowListener", com.hkmc.bcm.BCMWindowListener.class).invoke(m, new com.hkmc.bcm.BCMWindowListener() {
+            doorAdded = true;
+            if (!windowAdded) k.getMethod("addWindowListener", com.hkmc.bcm.BCMWindowListener.class).invoke(m, new com.hkmc.bcm.BCMWindowListener() {
                 @Override
                 public void onWindowOpenStateChanged(int drv, int ast, int rl, int rr) {
                     synchronized (windows) {
@@ -216,6 +210,7 @@ final class Managers {
                     bodyChanged();
                 }
             });
+            windowAdded = true;
             bcm = m;
             body = true;
         } catch (Throwable e) {
@@ -323,7 +318,7 @@ final class Managers {
     /** the pack's lowest cell temperature in C from a battery info answer of the last minute, or null */
     static Integer packTempMinC() {
         int[] b = battery;
-        if (b == null || b.length < 2 || System.currentTimeMillis() - batteryAt > FRESH_MS) return null;
+        if (b == null || b.length < 2 || android.os.SystemClock.elapsedRealtime() - batteryAt > FRESH_MS) return null;
         return decodeTemp(b[1]);
     }
 

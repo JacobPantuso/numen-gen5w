@@ -80,6 +80,7 @@ public final class MainActivity extends Activity {
     private String cond = "STATE off - -1";
     /** the car's name from the daemon (CAR); "IONIQ 6" in the previews */
     private String carName = "Your car";
+    private volatile boolean carAsked;
     private String sig = "";
     // FEATURES: when the warming state last changed; when each group last went to a phone (0: never) and with a value
     private long condAt;
@@ -323,10 +324,6 @@ public final class MainActivity extends Activity {
                 got.add(new Phone(p.getString("id"), p.getString("name"), p.getLong("lastSeen"), p.getBoolean("connected")));
             }
             c = CtlClient.ask("COND");
-            if (carName.equals("Your car")) {
-                String car = CtlClient.ask("CAR");
-                if (car.startsWith("CAR ")) gotCar[0] = car.substring(4).trim();
-            }
             open = CtlClient.ask("STATE").contains("pairing=open");
         } catch (Exception e) {
             ok = false;
@@ -344,6 +341,16 @@ public final class MainActivity extends Activity {
             } catch (Exception e) {
                 java.util.Arrays.fill(at, 0);
                 java.util.Arrays.fill(has, false);
+            }
+            if (!carAsked) {
+                // once: an unknown model stays "Your car"; a failure here doesn't mark the daemon as not answering
+                try {
+                    String car = CtlClient.ask("CAR");
+                    if (car.startsWith("CAR ")) gotCar[0] = car.substring(4).trim();
+                    carAsked = true;
+                } catch (Exception e) {
+                    gotCar[0] = null;
+                }
             }
             try {
                 String w = CtlClient.ask("WALKAWAY");
@@ -743,7 +750,7 @@ public final class MainActivity extends Activity {
             box(64, y, PHONES_W, ROW_H, SURFACE, 24);
             box(88, y + 24, 56, 56, SUNKEN, 14);
             outline(105, y + 33, 22, 38, SECONDARY, 3, 6);
-            text(p.name, 30, WHITE, true, 168, y + 14, PHONES_W - 104 - 160, 40);
+            text(p.name, 30, WHITE, true, 168, y + 14, PHONES_W - 104 - 176, 40);
             box(168, y + 66, 12, 12, p.connected ? POSITIVE : SECONDARY, 6);
             if (p.connected) text("Connected now", 24, POSITIVE, false, 188, y + 54, PHONES_W - 124 - 160, 36);
             else text("Last seen " + ago(p.lastSeen), 24, SECONDARY, false, 188, y + 54, PHONES_W - 124 - 160, 36);
@@ -812,6 +819,8 @@ public final class MainActivity extends Activity {
         }
         if (walkState.equals("armed")) return "Armed";
         if (walkState.equals("door_open")) return "Waiting for the doors to close";
+        if (walkState.equals("lock_unknown")) return "Waiting for the lock state";
+        if (walkState.equals("phone_lost_near")) return "Lost your phone nearby";
         if (walkState.equals("phone_near")) return "Your phone is near";
         if (walkState.equals("no_phone")) return "No phone seen yet";
         if (walkState.equals("driving")) return "Arms when the car is off";

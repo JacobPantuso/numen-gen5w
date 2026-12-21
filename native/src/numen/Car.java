@@ -27,6 +27,9 @@ interface Car {
     /** 1 in Park, 0 not, -1 unknown */
     int parked();
 
+    /** body now (doors, lock, windows; Managers keeps it current from the BCM's events), null when unread */
+    Map<String, Object> body();
+
     /** the status groups this car can read now, for hello's caps (condition is the link's) */
     List<String> caps();
 
@@ -99,6 +102,10 @@ interface Car {
             return c;
         }
 
+        public Map<String, Object> body() {
+            return Managers.body();
+        }
+
         public Map<String, Object> values() {
             Map<String, Object> v = new LinkedHashMap<String, Object>();
             v.put("soc", soc(hevStatus(DISPLAY_SOC)));
@@ -118,7 +125,7 @@ interface Car {
         static Map<String, Object> energy(int odo, int unit, int energyMap, int capa) {
             Map<String, Object> e = new LinkedHashMap<String, Object>();
             Double km = null;
-            if (odo >= 0 && odo < 50000000) km = Math.round((unit == 2 ? odo * 1.609344 : odo) * 10) / 100.0;   // 0.1 a step
+            if (odo >= 0 && odo < 50000000 && unit >= 0) km = Math.round((unit == 2 ? odo * 1.609344 : odo) * 10) / 100.0;   // 0.1 a step
             e.put("odometerKm", km);
             e.put("packEnergyWh", energyMap > 0 && energyMap <= 100000 ? Integer.valueOf(energyMap * 2) : null);
             e.put("capacityWh", capa >= 500 && capa <= 100000 ? Integer.valueOf(capa * 2) : null);
@@ -141,8 +148,9 @@ interface Car {
             return null;
         }
 
+        /** 0..0xfffe; 0xffff is the car's "no value" */
         static Integer u16(int v) {
-            return v < 0 || v > 0xffff ? null : Integer.valueOf(v);
+            return v < 0 || v >= 0xffff ? null : Integer.valueOf(v);
         }
 
         static Integer signed16(int v) {
@@ -153,13 +161,14 @@ interface Car {
 
         /** the battery level in %: the car sends 0.5 % steps, 0..200; else null */
         static Double soc(int raw) {
-            return raw >= 0 && raw <= 200 ? Double.valueOf(raw / 2.0) : null;
+            // 0 is what the car answers before its CAN data arrives at boot, not an empty pack: null
+            return raw > 0 && raw <= 200 ? Double.valueOf(raw / 2.0) : null;
         }
 
         /** the range in km: ELECTRIC_DTE, else TOTAL_DTE (0xffff and up, or negative: none); miles (unit 2) to km */
         static Integer rangeKm(int electric, int total, int unit) {
             int r = electric >= 0 && electric < 0xffff ? electric : total >= 0 && total < 0xffff ? total : -1;
-            if (r < 0) return null;
+            if (r < 0 || unit < 0) return null;   // an unread unit could be miles: no number rather than a wrong one
             return unit == 2 ? Integer.valueOf((int) Math.round(r * 1.609344)) : Integer.valueOf(r);
         }
 

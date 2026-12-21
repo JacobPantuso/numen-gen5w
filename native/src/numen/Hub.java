@@ -162,9 +162,8 @@ final class Hub {
         return !store.phones().isEmpty() && car.ready() != 0;
     }
 
-    /** the name of the car in hello and the QR */
     /**
-     * The car's name from the firmware's model code (ro.build.product, e.g. CEEV.CAN.0000.V014.010.250818: CEEV is the
+     * The name of the car in hello and the QR: the car's name from the firmware's model code (ro.build.product, e.g. CEEV.CAN.0000.V014.010.250818: CEEV is the
      * IONIQ 6). Only codes known for sure are named; any other is "Your car".
      */
     static String carName() {

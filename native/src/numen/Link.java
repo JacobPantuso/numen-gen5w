@@ -414,10 +414,9 @@ final class Link {
                 Object o = poll();
                 long now = hub.clock.now();
                 if (o == CLOSED) return;
+                if (finishing) return;
                 if (o == BODY) {
-                    // fresh values now, not at the car thread's next read; sent past the interval
-                    Snap was = snap;
-                    snap = new Snap(was.ready, was.setting, was.indicator, was.gear, was.cond, hub.car.values());
+                    // body is read live in statusValues, so this is the car's latest; sent past the interval
                     status(now, false, snap, true);
                 }
                 if (o instanceof Msg && !message((Msg) o, now)) return;
@@ -627,7 +626,7 @@ final class Link {
                     v.put("packTempMaxC", s.values.get("packTempMaxC"));
                 } else if (f.equals("range")) v.put("rangeKm", s.values.get("rangeKm"));
                 else if (f.equals("charging")) v.put("charging", s.values.get("charging"));
-                else if (f.equals("body")) v.put("body", s.values.get("body"));
+                else if (f.equals("body")) v.put("body", hub.car.body());   // live: never older than a BODY push
                 else if (f.equals("energy")) v.put("energy", s.values.get("energy"));
                 else if (f.equals("trip")) v.put("trip", s.values.get("trip"));
                 else if (f.equals("occupancy")) v.put("occupancy", null);

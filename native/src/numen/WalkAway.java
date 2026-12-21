@@ -25,15 +25,17 @@ import java.util.Set;
  *    - signal: the strongest watched phone's smoothed signal (median of 3, then a 0.6 moving average, as the WiCAN and
  *      the app smooth theirs) at or below the line for AWAY_MS, or QUICK_DB past it for QUICK_MS; or
  *    - gone: no phone answers and none has a signal for GONE_MS, but only when the last smoothed signal was already
- *      within NEAR_DB of the line. A phone that vanishes while its signal was strong means the access point or the
- *      phone's Wi-Fi went, not that the owner walked off: no lock.
+ *      within NEAR_DB of the line and had fallen at least FALL_DB from its strongest since the door shut (the phone was
+ *      moving off). A phone that vanishes while strong, or while steady (someone still in the car, its Wi-Fi gone when
+ *      CarPlay ended), means the access point or the phone's Wi-Fi went, not that the owner walked off: no lock.
+ * Timing runs on the monotonic clock (SystemClock.elapsedRealtime): the wall clock jumps when the unit sets its time.
  * After a lock (ours, or the owner's own with the fob or handle), the car unlocking again re-arms it, and a door has to
  * open and shut again before the next lock. READY disarms. Off by default; the setting (on/off and the line) is a file in
  * the daemon's folder.
  */
 final class WalkAway {
     static final long AWAY_MS = 3000, QUICK_MS = 1000, GONE_MS = 5000, VERIFY_MS = 4000, TICK_MS = 1000;
-    static final int LINE_DEFAULT = -70, LINE_MIN = -95, LINE_MAX = -40, QUICK_DB = 6, NEAR_DB = 10;
+    static final int LINE_DEFAULT = -70, LINE_MIN = -95, LINE_MAX = -40, QUICK_DB = 6, NEAR_DB = 10, FALL_DB = 8;
     static final float SMOOTHING = 0.6f;
 
     /** what tick() reads: the car, the phones, and the time */
@@ -43,7 +45,9 @@ final class WalkAway {
         Map<String, Object> body;   // Managers.body(): doors, trunk, hood, locked; null unread
         int present;        // 1 a phone answered or has a signal, 0 none, -1 no phone address known
         Integer signal;     // the strongest watched phone's signal in dBm, null when none could be read
-        long now;
+        int doorOpens;      // Managers.doorOpens: the BCM's door-open events so far
+        long now;           // monotonic ms
+        long wall;          // the wall clock, for lastLock only (0: use now)
     }
 
     private final File setting;
@@ -51,6 +55,9 @@ final class WalkAway {
     private volatile int line = LINE_DEFAULT;
     private boolean sawReady, armed, doorOpened, doorCycled, waitUnlock;
     private long goneSince, belowSince, quickSince, shutAt, lockSentAt, lastLockAt;
+    private int opensSeen;
+    /** the strongest smoothed signal since the door shut (Float.NaN before one) */
+    private float peak = Float.NaN;
     private final int[] window = new int[3];
     private int windowLen;
     private float smoothed;
@@ -88,12 +95,18 @@ final class WalkAway {
 
     /** turns it on or off and keeps the choice; false when it couldn't be saved */
     synchronized boolean setEnabled(boolean on) {
+        boolean was = enabled;
         enabled = on;
+        if (setting != null && !save()) {
+            enabled = was;   // not kept: the screen shows what is in force
+            return false;
+        }
         Log.i("walkaway", on ? "turned on" : "turned off");
-        if (setting == null) return true;
-        Managers.walkAwayOn = on;
-        Managers.bodyChanged();   // the phones hear the new setting at once
-        return save();
+        if (setting != null) {
+            Managers.walkAwayOn = on;
+            Managers.bodyChanged();   // the phones hear the new setting at once
+        }
+        return true;
     }
 
     /** the signal line in dBm (kept within LINE_MIN..LINE_MAX); false when it couldn't be saved */
@@ -152,6 +165,7 @@ final class WalkAway {
             armed = true;
             doorOpened = doorCycled = false;
             shutAt = 0;
+            opensSeen = in.doorOpens;
             log("car switched off: armed");
         }
         if (lockSentAt > 0) {
@@ -170,6 +184,7 @@ final class WalkAway {
                 armed = true;
                 doorOpened = doorCycled = false;
                 shutAt = 0;
+                opensSeen = in.doorOpens;
                 log("unlocked again: armed");
             } else {
                 state(enabled ? "locked" : "off");
@@ -187,19 +202,27 @@ final class WalkAway {
             state(enabled ? "locked" : "off");
             return false;
         }
-        if (anyOpen(b)) {
+        boolean openedSince = in.doorOpens != opensSeen;   // an open the poll may have missed (open and shut in a tick)
+        opensSeen = in.doorOpens;
+        if (anyOpen(b) || openedSince) {
             doorOpened = true;
             shutAt = 0;
-        } else if (doorOpened && allClosed(b) && shutAt == 0) {
+        }
+        if (doorOpened && allClosed(b) && shutAt == 0) {
             doorCycled = true;
             shutAt = in.now;
+            peak = smoothedValid ? smoothed : Float.NaN;
         }
         if (!enabled) {
             state("off");
             return false;
         }
-        if (!allClosed(b) || !Boolean.FALSE.equals(locked)) {
+        if (!allClosed(b)) {
             state("door_open");
+            return false;
+        }
+        if (!Boolean.FALSE.equals(locked)) {
+            state("lock_unknown");
             return false;
         }
         if (!doorCycled) {
@@ -219,7 +242,7 @@ final class WalkAway {
         armed = false;
         waitUnlock = true;
         lockSentAt = in.now;
-        lastLockAt = in.now;
+        lastLockAt = in.wall > 0 ? in.wall : in.now;
         state("locking");
         log(why + ", doors shut " + (in.now - shutAt) / 1000 + " s: locking");
         return true;
@@ -240,6 +263,7 @@ final class WalkAway {
             int median = w[w.length / 2];
             smoothed = smoothedValid ? SMOOTHING * median + (1 - SMOOTHING) * smoothed : median;
             smoothedValid = true;
+            if (shutAt > 0 && (Float.isNaN(peak) || smoothed > peak)) peak = smoothed;
             goneSince = 0;
             if (smoothed <= line) {
                 if (belowSince == 0) belowSince = in.now;
@@ -268,7 +292,7 @@ final class WalkAway {
             return "signal " + Math.round(smoothed) + " dBm, " + QUICK_DB + " dB past the line";
         }
         if (goneSince > 0) {
-            if (!smoothedValid || smoothed > line + NEAR_DB) {
+            if (!smoothedValid || smoothed > line + NEAR_DB || Float.isNaN(peak) || peak - smoothed < FALL_DB) {
                 state("phone_lost_near");
                 return null;
             }
@@ -369,6 +393,9 @@ final class WalkAway {
     void start(final Hub hub) {
         Thread t = new Thread("numen-walkaway") {
             public void run() {
+                if (RSSI == null || !new File(RSSI).canExecute()) {
+                    Log.w("walkaway", "no signal tool (" + RSSI + "): walk-away can't see the phone leave and won't lock");
+                }
                 int lastPresent = -2;
                 long lastSignalLog = 0;
                 while (true) {
@@ -398,7 +425,9 @@ final class WalkAway {
                                 if (in.signal != null) in.present = 1;
                             }
                         }
-                        in.now = hub.clock.now();
+                        in.doorOpens = Managers.doorOpens;
+                        in.now = android.os.SystemClock.elapsedRealtime();
+                        in.wall = hub.clock.now();
                         if (enabled && in.ready == 0 && in.present != lastPresent) {
                             Log.i("walkaway", in.present == 1 ? "phone answering" : in.present == 0 ? "phone not answering"
                                     : "no phone address yet");

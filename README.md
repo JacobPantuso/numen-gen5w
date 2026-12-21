@@ -55,7 +55,7 @@ reply, every warming start, stop and car refusal (tag `warm`), and a status summ
 and the app's own uid, found by package name in `/data/system/packages.list`. `TARGET_SDK=30 DEBUGGABLE=1 app/build.sh` makes
 `Numen-emulator.apk` for the emulator: debuggable, never shipped. The screen shows fake data with the intent extra `preview=home|home-off|home-empty|remove-confirm|pair|paired|error-park|error-full|error-paused|log|welcome`.
 The home screen lists the phones and Features: Preconditioning, Battery Level, Charging Status and Doors and Trunk, each with
-its state and when it was last updated.
+its state and when it was last updated, and Walk-Away Lock, whose pill turns it on and off.
 Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `[app.1]`). Screenshots: `screenshots/android/`.
 
 ## Not done

@@ -6,6 +6,7 @@ import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,11 +54,7 @@ public final class Daemon {
         });
         hub.walkAway = new WalkAway(new File(DIR, "walkaway"));
         hub.walkAway.start(hub);
-        Managers.onCaps = new Runnable() {
-            public void run() {
-                hub.capsChanged();
-            }
-        };
+        watchCaps(hub);
         Managers.onBody = new Runnable() {
             public void run() {
                 hub.bodyChanged();
@@ -109,6 +106,36 @@ public final class Daemon {
             }
             sleep(RETRY_MS);
         }
+    }
+
+    /**
+     * After a cold boot the car's services come up after the daemon, so the first hello's caps can miss groups (HEV,
+     * cluster, BCM). For 10 minutes, every 5 s: when the car can read a group it couldn't before, the open phone links
+     * reconnect for the new caps. Only growth counts, so a reading that comes and goes can't make it reconnect over and over.
+     */
+    static void watchCaps(final Hub hub) {
+        Thread t = new Thread("numen-caps") {
+            public void run() {
+                java.util.Set<String> seen = new java.util.HashSet<String>(hub.car.caps());
+                for (long waited = 0; waited < 10 * 60 * 1000L; waited += 5000) {
+                    Daemon.sleep(5000);
+                    try {
+                        List<String> now = hub.car.caps();
+                        if (!seen.containsAll(now)) {
+                            List<String> added = new ArrayList<String>(now);
+                            added.removeAll(seen);
+                            seen.addAll(now);
+                            Log.i("car", "can read " + added + " now: phones reconnect for the new caps");
+                            hub.capsChanged();
+                        }
+                    } catch (Throwable e) {
+                        Log.w("car", "caps watch: " + Log.describe(e));
+                    }
+                }
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     static void sleep(long ms) {

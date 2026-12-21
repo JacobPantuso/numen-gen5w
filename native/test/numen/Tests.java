@@ -77,6 +77,8 @@ public final class Tests {
         public List<String> caps() { return new ArrayList<String>(); }
         final Map<String, Object> vals = new java.util.LinkedHashMap<String, Object>();
         public Map<String, Object> values() { return new java.util.LinkedHashMap<String, Object>(vals); }
+        @SuppressWarnings("unchecked")
+        public Map<String, Object> body() { return (Map<String, Object>) vals.get("body"); }
         public List<String> probe() { return new ArrayList<String>(); }
     }
 
@@ -542,20 +544,21 @@ public final class Tests {
         check("auth_ok with the MAC over L", "auth_ok".equals(ok.get("t")) && b64(Crypto.carAuthMac(L, nc, np)).equals(ok.get("mac")));
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
 
-        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("soc", "condition"), "minIntervalMs", 1000));
+        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("soc", "condition", "body"), "minIntervalMs", 1000));
         settle();
         Map<String, Object> full = readUntil(ses, toPhone, "status", null, null);
         check("first status after subscribe is full: " + Json.write(full), full.containsKey("ready") && full.containsKey("gear")
                 && full.containsKey("soc") && !full.containsKey("rangeKm") && full.containsKey("condition"));
         check("ready true and the unknown values null", Boolean.TRUE.equals(full.get("ready")) && full.get("soc") == null);
-        car.vals.put("soc", Double.valueOf(41.5));
+        car.vals.put("body", wbody(true, false, Boolean.FALSE));
         hub.bodyChanged();
         Map<String, Object> pushed = readUntil(ses, toPhone, "status", null, null);
-        check("a car event is sent at once, inside the interval: " + Json.write(pushed),
-                Double.valueOf(41.5).equals(pushed.get("soc")));
+        check("a door event is sent at once, inside the interval, read live: " + Json.write(pushed),
+                pushed.get("body") instanceof Map && !pushed.containsKey("soc"));
         String sentFeats = hub.featuresJson();
-        check("FEATURES dates the status: soc sent with its value, charging never: " + sentFeats,
-                sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":true\\}.*")
+        check("FEATURES dates the status: soc sent with no value yet, body with one, charging never: " + sentFeats,
+                sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":false\\}.*")
+                && sentFeats.matches(".*\"body\":\\{\"at\":[1-9][0-9]*,\"has\":true\\}.*")
                 && sentFeats.contains("\"charging\":{\"at\":0,\"has\":false}"));
 
         sendS(ses, toHu.out, map("t", "ping"));
@@ -1153,6 +1156,12 @@ public final class Tests {
                         .equals("{\"driveWh\":90,\"climateWh\":50,\"electronicsWh\":30,\"batteryCareWh\":207,\"regenWh\":25}"));
         check("trip: LDC 0xff is not reported", Car.Reflect.trip(0, 0, 0, 0xff, 0, 0, 0, 0).get("electronicsWh") == null);
         check("trip: nothing read: null", Car.Reflect.trip(-1, -1, -1, -1, -1, -1, -1, -1) == null);
+        check("trip: 0xffff is no value, not 65535 Wh", Car.Reflect.trip(0xffff, 0xffff, 0xffff, 0, 0, 0, 0xffff, 0xffff)
+                .get("climateWh") == null && Car.Reflect.trip(0xffff, 0xffff, 0xffff, 0, 0, 0, 0xffff, 0xffff).get("driveWh") == null
+                && Car.Reflect.trip(0xffff, 0xffff, 0xffff, 0, 0, 0, 0xffff, 0xffff).get("regenWh") == null);
+        check("soc: 0 before the car's data is null", Car.Reflect.soc(0) == null);
+        check("unread distance unit: no range, no odometer", Car.Reflect.rangeKm(230, -1, -1) == null
+                && Car.Reflect.energy(395928, -1, -1, -1) == null);
         java.util.Map<String, Object> b = new java.util.LinkedHashMap<String, Object>();
         b.put("doors", Arrays.<Object>asList(Boolean.FALSE, Boolean.TRUE, null, Boolean.FALSE));
         b.put("locked", Boolean.FALSE);
@@ -1320,6 +1329,28 @@ public final class Tests {
         for (long x = 11000; x <= 16000; x += 1000) wtick(g, 0, shut, WEAK, x);
         check("walk-away: weak signal then nothing: not before 5 s", !wtick(g, 0, shut, null, 17000) && !wtick(g, 0, shut, null, 21000));
         check("walk-away: weak signal then nothing for 5 s: lock", wtick(g, 0, shut, null, 22000));
+
+        WalkAway st = walked(10000, Integer.valueOf(-63));
+        for (long x = 11000; x <= 16000; x += 1000) wtick(st, 0, shut, Integer.valueOf(-63), x);
+        check("walk-away: steady signal then silence (someone in the car, Wi-Fi dropped): never locks",
+                !wtick(st, 0, shut, null, 17000) && !wtick(st, 0, shut, null, 40000) && st.status().contains("state=phone_lost_near"));
+
+        WalkAway lt = new WalkAway(null);
+        lt.setEnabled(true);
+        WalkAway.Inputs a = new WalkAway.Inputs();
+        a.ready = 1; a.parked = 1; a.body = shut; a.signal = NEAR; a.present = 1; a.now = 0; a.doorOpens = 3;
+        lt.tick(a);
+        a.ready = 0; a.now = 1000;
+        lt.tick(a);
+        a.doorOpens = 4; a.now = 2000;   // opened and shut between two ticks: the poll never saw it open
+        lt.tick(a);
+        boolean latched = false;
+        for (long x = 3000; x <= 12000 && !latched; x += 1000) {
+            a.signal = Integer.valueOf(-90);
+            a.now = x;
+            latched = lt.tick(a);
+        }
+        check("walk-away: a quick open and shut between ticks still counts (BCM event count)", latched);
 
         WalkAway tg = walked(10000, FAR);
         check("walk-away: phone already far when the tailgate shuts: waits 3 s from the shut",
