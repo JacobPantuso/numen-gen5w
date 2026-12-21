@@ -56,6 +56,7 @@ public final class Tests {
         corruptFiles();
         logging();
         control();
+        WarmTests.run();
         controlUids();
         System.out.println(fails == 0 ? "all " + checks + " checks passed" : fails + " of " + checks + " FAILED");
         if (fails != 0) System.exit(1);

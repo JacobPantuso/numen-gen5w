@@ -136,6 +136,11 @@ interface Car {
             }
         }
 
+        /** the HEV service for Warm's writes, or null */
+        Object hevService() throws Exception {
+            return hev();
+        }
+
         private Object hev() throws Exception {
             if (hev == null) hev = service("HEV_SERVICE", "com.hkmc.hev.IHEVService$Stub");
             return hev;

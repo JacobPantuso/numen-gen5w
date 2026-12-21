@@ -221,7 +221,7 @@ final class Hub {
         Log.i("store", "phone unpaired by itself " + ph.name + " (" + shortId(ph.id) + ")");
     }
 
-    /** the conditioning socket's STATE line, or an error text (for STATE and the Numen screen) */
+    /** the warming STATE line, or an error text (for STATE and the Numen screen) */
     String condState() {
         try {
             return cond.state();

@@ -95,7 +95,7 @@ Head unit → phone:
   leaves Ready or the head unit starts shutting down. `head_unit_off` is best effort (the unit may power off first);
   the phone must not rely on it. When the car leaves Ready the head unit releases all of that phone's requests.
 - Rate limit: at most 6 `condition` / `condition_stop` per phone per minute; more → `rate_limited`.
-- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (EV Routing's socket absent; on a car also projecting Android Auto, conditioning may still be refused by the car),
+- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (the head unit couldn't take the request),
   `not_ready`, `setting_off`, `rate_limited`, `bad_request` (unknown or malformed message), `store_failed`.
   Condition ids are per phone: a phone can only stop its own requests.
 
@@ -104,5 +104,7 @@ as the head unit gone and falls back to its adapters.
 
 ## What the link never does
 
-No unlock, no raw CAN, no shell, no installs. The only car write is a conditioning request, and only through
-EV Routing's `Precondition`, which stays the single owner of the car's conditioning calls.
+No unlock, no raw CAN, no shell, no installs. The only car writes are the battery-warming calls the car's own
+navigation makes (route distance, time, station event), made by the daemon itself. It starts only while the car isn't
+already warming, and stops only what it started. While another source (the car's navigation, EV Routing) is warming,
+the request waits and `condition.state` is `active` with `source` null.

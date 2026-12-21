@@ -535,7 +535,7 @@ final class Link {
             Log.i("link", "condition " + mode + " " + Hub.shortId(id) + ": lease " + leaseSec + " s");
         }
 
-        /** REQ to EV Routing for the time left; the lease is what's left of the phone's, so it never outlives it */
+        /** the warming request for the time left; the lease is what's left of the phone's, so it never outlives it */
         private String request(Charge c, long now) {
             long remain = remaining(c, now);
             double frac = c.etaSec == 0 ? 1.0 : (double) remain / c.etaSec;

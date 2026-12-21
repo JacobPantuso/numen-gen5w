@@ -43,7 +43,9 @@ public final class Daemon {
     }
 
     static void run() throws IOException {
-        final Hub hub = new Hub(new Store(new File(DIR)), new Car.Reflect(), new Cond.Socket(), new Hub.Clock() {
+        Car.Reflect car = new Car.Reflect();
+        final Warm warm = new Warm(new Warm.Reflect(car));
+        final Hub hub = new Hub(new Store(new File(DIR)), car, warm, new Hub.Clock() {
             public long now() {
                 return System.currentTimeMillis();
             }
@@ -58,6 +60,7 @@ public final class Daemon {
         Runtime.getRuntime().addShutdownHook(new Thread("numen-shutdown") {
             public void run() {
                 hub.shutdown("head_unit_off");
+                warm.close();
                 Log.i("daemon", "shutdown: head_unit_off");
             }
         });
@@ -182,7 +185,7 @@ public final class Daemon {
 
     /**
      * The setup report, first thing after the start: what the car and the unit say, every car read with its raw value or
-     * its exception, and whether EV Routing's socket answers. Each item is on its own line; none of it is a secret.
+     * its exception, and the warming state. Each item is on its own line; none of it is a secret.
      */
     static void setup(Hub hub) {
         Log.i("setup", "package " + Link.PKG + ", model " + Link.MODEL + ", can " + Link.CAN + ", car " + Hub.carName());
@@ -195,9 +198,9 @@ public final class Daemon {
         if (arp.isEmpty()) Log.i("setup", "arp wlan0: no complete entries");
         for (String line : arp) Log.i("setup", "arp wlan0 " + line);
         try {
-            Log.i("setup", "epp.precondition STATE -> " + hub.cond.state());
+            Log.i("setup", "warming " + hub.cond.state());
         } catch (IOException e) {
-            Log.w("setup", "epp.precondition STATE: no answer (" + Log.describe(e) + ")");
+            Log.w("setup", "warming state: " + Log.describe(e));
         }
         for (String line : hub.car.probe()) Log.i("setup", line);
         Log.i("setup", "phones stored " + hub.store.phones().size() + " of " + Store.MAX_PHONES);

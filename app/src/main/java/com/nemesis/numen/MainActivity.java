@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
                 "12:00:01.105 I setup: uid 1000",
                 "12:00:01.210 I setup: wlan0 present",
                 "12:00:01.214 I setup: arp wlan0 192.168.43.7 flags 0x2",
-                "12:00:01.260 I setup: epp.precondition STATE -> STATE off - -1",
+                "12:00:01.260 I setup: warming STATE off - -1",
                 "12:00:01.301 I setup: car ready EV_RDY=44: raw 1",
                 "12:00:01.302 I setup: car setting EV_BATTERYCONDITIONING=94: raw 2",
                 "12:00:01.303 I setup: car indicator getBattCondIndSta: raw 0",

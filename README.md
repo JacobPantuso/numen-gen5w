@@ -5,7 +5,7 @@ inputs and the outputs of this code, for the iOS side to check against.
 
 | Path | What it is |
 |------|------------|
-| `native/src/numen/` | The daemon (Java 7): `Daemon` (loop, `run` / `methods`), `Link` (handshake and session), `Wire` (framing, session frames), `Crypto` (HKDF, MACs), `Json`, `Base64`, `Store` (`/data/nemesis/numen`), `Hub` (shared state, pairing, auth guard), `Car` (reflection reads), `Cond` (EV Routing's `epp.precondition` socket), `Discovery` (ARP), `Ctl` and `CtlSocket` (`numen.ctl`) |
+| `native/src/numen/` | The daemon (Java 7): `Daemon` (loop, `run` / `methods`), `Link` (handshake and session), `Wire` (framing, session frames), `Crypto` (HKDF, MACs), `Json`, `Base64`, `Store` (`/data/nemesis/numen`), `Hub` (shared state, pairing, auth guard), `Car` (reflection reads), `Cond` / `Warm` (battery warming: the car calls, leases), `Discovery` (ARP), `Ctl` and `CtlSocket` (`numen.ctl`) |
 | `native/test/numen/` | `Tests` (desktop JVM: primitives, RFC vectors, framing, pairing and reconnect against a fake phone, lockout, store, control) and `Vectors` (writes `docs/test-vectors.json`) |
 | `native/src/numen/Log.java` | The log: one line per event to logcat (tag `Numen`) and `/data/nemesis/numen/numen.log`, rotated to `numen.log.1` at 512 KB |
 | `native/build.sh` | Builds `bin/numen.jar` (dex, API 19) with javac `--release 7` and d8 |
@@ -25,15 +25,15 @@ inputs and the outputs of this code, for the iOS side to check against.
 ## numen.ctl (the screen's commands, one per connection)
 
 `PAIR_OPEN` (the QR payload, or `ERR not_park|full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
-`STATE` (pairing, counts), `COND` (EV Routing's STATE line), `LOG [n]` (the last n lines, default 200, at most 500).
+`STATE` (pairing, counts), `COND` (the warming STATE line), `LOG [n]` (the last n lines, default 200, at most 500).
 
 ## First setup logs
 
 The first lines after the service starts are the setup report: package, model, CAN, uid, the `ro.build.product*` properties,
-whether `wlan0` exists, the wlan0 ARP addresses (no hardware addresses), EV Routing's STATE, and every car read with its raw
+whether `wlan0` exists, the wlan0 ARP addresses (no hardware addresses), the warming state, and every car read with its raw
 value or its exception. Then discovery, connect results, hello, auth results (with the reason), pairing opened, closed, expired
-and failed, phones stored, replaced and removed (name and six characters of the id), every condition request and EV Routing's
-reply, and a status summary each minute. Keys, MACs, nonces and the QR payload are never logged.
+and failed, phones stored, replaced and removed (name and six characters of the id), every condition request and its
+reply, every warming start, stop and car refusal (tag `warm`), and a status summary each minute. Keys, MACs, nonces and the QR payload are never logged.
 
 ## The Numen screen
 
@@ -46,12 +46,13 @@ Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `
 
 - Pack temperature and gear are not read by the daemon yet (no car call is known): the status sends them as null and the screen
   leaves the pack line out.
-- `ERR busy_other_projection` is not implemented (see `projection.ev-routing`'s `native/README.md`): Numen conditioning is
-  CarPlay-only in practice.
 - Nothing is verified on the car: the setup report, the numen.ctl access from the app (its uid via packages.list), and the car's READY flag
   lookup are unconfirmed until the first install.
 
-Requires `projection.ev-routing` (the `epp.precondition` socket, its REQ/REL/STATE lines). The daemon sends no other car write.
+Needs no other package. Battery warming is `Warm`: the car's own navigation calls on the HEV service, by reflection from the
+daemon (root). It starts only while the car's indicator is off and stops only what it started, so EV Routing and the car's
+navigation keep their own warming. Gap: a start by another source in its first 2 min (indicator not on yet) looks idle.
+The daemon sends no other car write.
 
 Car reads known so far: READY (`IHEVService.getHEVStatus(44)`), the owner's conditioning setting (`getHEVStatus(94)`) and the
 conditioning indicator (`IBCMService.getBattCondIndSta()`). Everything else is null in the status and out of `caps` until its call
