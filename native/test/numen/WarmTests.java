@@ -83,7 +83,15 @@ final class WarmTests {
         h.indicator = 0;
         h.now += 3000;
         w.tick();
-        Tests.check("warm: the car ending it stops and reports ended: " + w.state(), count(h.calls, "station 0,0") == 1 && w.state().startsWith("STATE ended"));
+        Tests.check("warm: indicator off once -> starts once more, no stop: " + h.calls, count(h.calls, "station 2,3") == 2 && count(h.calls, "station 0,0") == 0);
+        h.indicator = 1;
+        h.now += 3000;
+        w.tick();
+        Tests.check("warm: back on after the restart -> active", w.state().startsWith("STATE active numen"));
+        h.indicator = 0;
+        h.now += 3000;
+        w.tick();
+        Tests.check("warm: off again -> the car ended it: " + w.state(), count(h.calls, "station 0,0") == 1 && w.state().startsWith("STATE ended"));
         h.calls.clear();
         w.request("p.f", 10, 10, 600);
         h.now += 3000;
@@ -116,8 +124,11 @@ final class WarmTests {
         w = new Warm(h);
         w.close();
         Tests.check("warm: close with nothing started sends nothing", h.calls.isEmpty());
+        h = new Hw();
+        w = new Warm(h);
         w.request("p.j", 10, 10, 60);
         w.close();
         Tests.check("warm: close stops what this started", count(h.calls, "station 0,0") == 1);
+        Tests.check("warm: no request after close", w.request("p.k", 10, 10, 60).equals("ERR closing") && count(h.calls, "station 2,3") == 1);
     }
 }

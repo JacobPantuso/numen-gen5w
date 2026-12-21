@@ -95,7 +95,7 @@ Head unit → phone:
   leaves Ready or the head unit starts shutting down. `head_unit_off` is best effort (the unit may power off first);
   the phone must not rely on it. When the car leaves Ready the head unit releases all of that phone's requests.
 - Rate limit: at most 6 `condition` / `condition_stop` per phone per minute; more → `rate_limited`.
-- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (the head unit couldn't take the request),
+- `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (the head unit couldn't take the request, e.g. while it shuts down),
   `not_ready`, `setting_off`, `rate_limited`, `bad_request` (unknown or malformed message), `store_failed`.
   Condition ids are per phone: a phone can only stop its own requests.
 

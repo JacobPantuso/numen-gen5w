@@ -17,8 +17,10 @@ import java.util.Set;
  * Other sources (the car's navigation, EV Routing for Apple Maps or Google Maps) make the same calls. This class only
  * starts when the car's indicator is off and only stops what it started: while another source is warming, a request
  * waits ("active", no source) and starts if that ends while its lease stands.
- * Gap: a source that started in the last 2 min whose indicator is not on yet looks idle, so both may start; the one that
- * stops first then stops the car for both. The other starts again on its next check.
+ * Gap, both ways (EV Routing 1.3.2 also starts only while the indicator is off): a source that started in the last 2 min
+ * whose indicator is not on yet looks idle, so both may start, and the one that stops first stops the car for both.
+ * EV Routing starts again on its next check; this class, seeing the indicator go off, starts once more before it takes
+ * that as the car ending it.
  */
 final class Warm implements Cond {
     /** what the car lets this read and write; Reflect on the head unit, a fake in the test */
@@ -64,6 +66,8 @@ final class Warm implements Cond {
     private boolean other;         // another source was warming when a start was due
     private long startedAt, keptAt;
     private boolean lit;
+    private boolean retried;       // the indicator went off once since the last start from idle: started once more
+    private boolean closed;        // the daemon is ending: no new request
     private String refused = "";
     private String state = "off";
     private Thread timer;
@@ -77,6 +81,7 @@ final class Warm implements Cond {
             return "ERR bad_request";
         }
         synchronized (this) {
+            if (closed) return "ERR closing";
             long now = car.now();
             boolean fresh = !requests.containsKey(id);
             requests.remove(id);
@@ -110,7 +115,9 @@ final class Warm implements Cond {
 
     /** the daemon is ending: stop what this started */
     synchronized void close() {
+        closed = true;
         requests.clear();
+        if (timer != null) timer.interrupt();
         if (active) {
             Log.i("warm", "daemon ending");
             stopNow();
@@ -126,9 +133,16 @@ final class Warm implements Cond {
                         try {
                             Thread.sleep(TICK_MS);
                         } catch (InterruptedException e) {
-                            return;
+                            synchronized (Warm.this) {
+                                if (closed) return;
+                            }
+                            continue;   // only close() ends the timer
                         }
-                        tick();
+                        try {
+                            tick();
+                        } catch (Throwable t) {
+                            Log.w("warm", "tick failed: " + Log.describe(t));
+                        }
                     }
                 }
             }, "numen-warm");
@@ -149,6 +163,7 @@ final class Warm implements Cond {
             Request r = holder();
             if (r == null) {
                 other = false;
+                refused = "";
                 if (active) stopNow();
                 return;
             }
@@ -207,6 +222,7 @@ final class Warm implements Cond {
         car.pause(130);
         active = true;
         lit = false;
+        retried = false;
         startedAt = keptAt = now;
         state = ind < 0 ? "requested" : "waiting";
         Log.i("warm", "started: " + r.km + " km, " + r.min + " min");
@@ -231,6 +247,19 @@ final class Warm implements Cond {
             lit = true;
             state = "active";
             Log.i("warm", "the car's indicator is on, " + (now - startedAt) / 1000 + " s after the start");
+        } else if (ind == 0 && lit && !retried) {
+            // the car ending it, or another source's stop (station 0, 0) ending ours: start once more to tell them apart
+            Log.i("warm", "indicator off: the car or another source ended it; starting once more");
+            Request r = holder();
+            car.route(r.km);
+            car.time(r.min);
+            car.pause(10);
+            car.station(2, 3);
+            car.pause(130);
+            retried = true;
+            lit = false;
+            startedAt = keptAt = now;
+            state = "waiting";
         } else if (ind == 0 && lit) {
             Log.i("warm", "the car ended it (indicator off)");
             giveUp();
@@ -247,7 +276,10 @@ final class Warm implements Cond {
     /** every standing id is ended: none of them starts the car again */
     private void giveUp() {
         ended.addAll(requests.keySet());
-        if (ended.size() > 256) ended.clear();   // ids are per request; old ones are never sent again
+        // ids are per request: past 256, forget the oldest ones that no longer stand
+        for (Iterator<String> it = ended.iterator(); it.hasNext() && ended.size() > 256;) {
+            if (!requests.containsKey(it.next())) it.remove();
+        }
     }
 
     static int clamp(int v, int max) {
