@@ -77,11 +77,3 @@ The head unit stays on for a few minutes after you walk away, which is how it se
 
 Tap **Setup Log** on the head unit's Numen screen. It lists what the package found on your car at start-up (each reading
 and whether it works) and every connection, so it's the first thing to send when something doesn't work.
-
-## For developers
-
-The link protocol is [docs/protocol.md](docs/protocol.md) and the code layout, control commands and build steps are in
-[docs/development.md](docs/development.md).
-
-- `native/build.sh` builds the daemon (`bin/numen.jar`), `native/rssi/build.sh` the Wi-Fi signal tool
-  (`bin/numen-rssi`, Android NDK), `app/build.sh` the head-unit app; `native/test.sh` runs the tests.
