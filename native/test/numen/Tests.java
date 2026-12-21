@@ -1139,6 +1139,7 @@ public final class Tests {
         check("body: open / closed / unknown", Boolean.TRUE.equals(Managers.open(1)) && Boolean.FALSE.equals(Managers.open(0))
                 && Managers.open(-1) == null && Managers.open(3) == null);
         check("body: none before the BCM is listened to", Managers.body() == null);
+        walkAway();
         java.util.Map<String, Object> b = new java.util.LinkedHashMap<String, Object>();
         b.put("doors", Arrays.<Object>asList(Boolean.FALSE, Boolean.TRUE, null, Boolean.FALSE));
         b.put("locked", Boolean.FALSE);
@@ -1229,5 +1230,77 @@ public final class Tests {
         StringBuilder sb = new StringBuilder();
         for (byte x : b) sb.append(String.format("%02x", x & 0xff));
         return sb.toString();
+    }
+
+    static Map<String, Object> wbody(boolean door, boolean trunk, Boolean locked) {
+        Map<String, Object> b = new java.util.LinkedHashMap<String, Object>();
+        b.put("doors", Arrays.<Object>asList(Boolean.valueOf(door), Boolean.FALSE, Boolean.FALSE, Boolean.FALSE));
+        b.put("trunk", Boolean.valueOf(trunk));
+        b.put("hood", Boolean.FALSE);
+        b.put("locked", locked);
+        return b;
+    }
+
+    static boolean wtick(WalkAway w, int ready, Map<String, Object> body, int present, long now) {
+        WalkAway.Inputs in = new WalkAway.Inputs();
+        in.ready = ready;
+        in.parked = 1;
+        in.body = body;
+        in.present = present;
+        in.now = now;
+        return w.tick(in);
+    }
+
+    static void walkAway() {
+        Map<String, Object> shut = wbody(false, false, Boolean.FALSE), open = wbody(true, false, Boolean.FALSE);
+        WalkAway w = new WalkAway(null);
+        w.setEnabled(true);
+        check("walk-away: never before the car was in READY", !wtick(w, 0, shut, 0, 0) && !wtick(w, 0, shut, 0, 60000));
+        check("walk-away: READY doesn't lock", !wtick(w, 1, shut, 0, 70000));
+        check("walk-away: switched off, phone gone, no door opened yet: no lock",
+                !wtick(w, 0, shut, 0, 71000) && !wtick(w, 0, shut, 0, 90000) && w.status().contains("state=armed"));
+        check("walk-away: a door open holds it", !wtick(w, 0, open, 0, 91000) && w.status().contains("state=door_open"));
+        check("walk-away: door shut, phone still answering: no lock",
+                !wtick(w, 0, shut, 1, 92000) && !wtick(w, 0, shut, 1, 99000) && w.status().contains("state=phone_near"));
+        check("walk-away: phone gone under 5 s: no lock", !wtick(w, 0, shut, 0, 100000) && !wtick(w, 0, shut, 0, 104000));
+        check("walk-away: phone gone 5 s: lock", wtick(w, 0, shut, 0, 105000));
+        check("walk-away: once", !wtick(w, 0, shut, 0, 106000));
+        check("walk-away: stays quiet while locked", !wtick(w, 0, wbody(false, false, Boolean.TRUE), 0, 107000)
+                && w.status().contains("state=locked"));
+        check("walk-away: unlocked again needs a door to open and shut again",
+                !wtick(w, 0, shut, 0, 120000) && !wtick(w, 0, shut, 0, 130000));
+        check("walk-away: then locks again", !wtick(w, 0, open, 0, 131000) && !wtick(w, 0, shut, 0, 132000)
+                && wtick(w, 0, shut, 0, 137000));
+
+        WalkAway t = new WalkAway(null);
+        t.setEnabled(true);
+        wtick(t, 1, shut, 1, 0);
+        wtick(t, 0, shut, 1, 1000);
+        wtick(t, 0, wbody(false, true, Boolean.FALSE), 0, 2000);
+        check("walk-away: tailgate open holds it", !wtick(t, 0, wbody(false, true, Boolean.FALSE), 0, 20000));
+        check("walk-away: tailgate shut, phone long gone: 5 s after the shut", !wtick(t, 0, shut, 0, 21000)
+                && !wtick(t, 0, shut, 0, 25000) && wtick(t, 0, shut, 0, 26000));
+
+        WalkAway u = new WalkAway(null);
+        u.setEnabled(true);
+        wtick(u, 1, shut, 1, 0);
+        wtick(u, 0, open, 1, 1000);
+        check("walk-away: unknown door or lock state never locks",
+                !wtick(u, 0, wbody(false, false, null), 0, 2000) && !wtick(u, 0, wbody(false, false, null), 0, 20000));
+        check("walk-away: no phone address known never locks", !wtick(u, 0, shut, -1, 30000) && !wtick(u, 0, shut, -1, 40000)
+                && u.status().contains("state=no_phone"));
+        check("walk-away: owner locks with the fob: no second lock", !wtick(u, 0, wbody(false, false, Boolean.TRUE), 0, 41000)
+                && !wtick(u, 0, wbody(false, false, Boolean.TRUE), 0, 60000));
+
+        WalkAway off = new WalkAway(null);
+        wtick(off, 1, shut, 1, 0);
+        wtick(off, 0, open, 0, 1000);
+        check("walk-away: off by default never locks", !wtick(off, 0, shut, 0, 2000) && !wtick(off, 0, shut, 0, 20000)
+                && off.status().startsWith("WALKAWAY on=0"));
+        WalkAway ph = new WalkAway(null);
+        ph.phoneAt("192.168.0.121");
+        ph.phoneAt("192.168.0.121");
+        ph.phoneAt("test-peer");
+        check("walk-away: watches each phone address once, IPv4 only", ph.phones().equals(Arrays.asList("192.168.0.121")));
     }
 }

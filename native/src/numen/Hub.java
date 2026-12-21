@@ -26,6 +26,8 @@ final class Hub {
     private long pausedUntil;
     private final Map<String, Integer> connected = new HashMap<String, Integer>();
     private final List<Link.Session> sessions = new ArrayList<Link.Session>();
+    /** walk-away lock; the daemon swaps in one that keeps its setting on disk */
+    volatile WalkAway walkAway = new WalkAway(null);
     private int opened, closed, expired, failed;
     private boolean closing;
     /** when each phone's recent condition messages came in (the rate limit) */

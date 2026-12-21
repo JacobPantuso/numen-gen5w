@@ -154,6 +154,7 @@ final class Link {
         }
         if (sock != null) sock.setSoTimeout((int) SESSION_MS);
         hub.connected(id, true);
+        hub.walkAway.phoneAt(peer);
         try {
             new Session(hub, ses, phone, out, peer, sock).run(in);
         } finally {

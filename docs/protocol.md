@@ -88,7 +88,9 @@ Head unit → phone:
   - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number (Gen5W: the lowest cell only, max null)
   - `charging`: `{"plugged":bool,"plug":"ac"|"dc"|null,"active":bool,"powerKw":number,"minToFull":int,"limitAc":int,"limitDc":int}`
     (Gen5W: `plugged` and `plug` only while charging, null otherwise; `powerKw` null)
-  - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool,"windows":[fl,fr,rl,rr],"sunroof":bool}`
+  - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool,"windows":[fl,fr,rl,rr],"sunroof":bool,"driverSide":"left"|"right"}`
+    `doors` and `windows` are by position. `driverSide` says which front is the driver's, so the phone can label
+    them Driver and Passenger (numen.link 1.6.0 and later; older head units leave it out: assume `left`).
     (each entry true open, false closed, null unknown; `windows` and `sunroof` were added in numen.link 1.5.0, so an
     older head unit leaves them out)
     A door, lock or window change is sent at once, not held to `minIntervalMs` (numen.link 1.5.1 and later).

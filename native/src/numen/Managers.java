@@ -175,8 +175,10 @@ final class Managers {
     }
 
     /**
-     * body as the protocol has it: doors [fl, fr, rl, rr], trunk, hood, locked, and windows [fl, fr, rl, rr] and
-     * sunroof (true open). The driver's window is the front left (a left-hand-drive car). null when unread.
+     * body as the protocol has it: doors [fl, fr, rl, rr], trunk, hood, locked, windows [fl, fr, rl, rr], sunroof (true
+     * open), and driverSide "left" | "right". The car reports the front door and window by seat (BCM front left = the
+     * driver's, as the window calls are Drv/Ast and ccNC Camera swaps its door bits): on a right-hand-drive car
+     * (persist.sys.climate.rhd=1, as ccNC reads it) the two fronts swap so the arrays stay by position. null when unread.
      */
     static java.util.Map<String, Object> body() {
         if (!body) return null;
@@ -188,13 +190,33 @@ final class Managers {
         synchronized (windows) {
             w = windows.clone();
         }
-        b.put("doors", java.util.Arrays.<Object>asList(open(d[1]), open(d[2]), open(d[3]), open(d[4])));
+        boolean rhd = rightHandDrive();
+        Boolean drvDoor = open(d[1]), astDoor = open(d[2]), drvWin = open(w[0]), astWin = open(w[1]);
+        b.put("doors", java.util.Arrays.<Object>asList(rhd ? astDoor : drvDoor, rhd ? drvDoor : astDoor, open(d[3]), open(d[4])));
         b.put("trunk", open(d[5]));
         b.put("hood", open(d[6]));
         b.put("locked", lock == -1 ? null : Boolean.valueOf(lock == 0));
-        b.put("windows", java.util.Arrays.<Object>asList(open(w[0]), open(w[1]), open(w[2]), open(w[3])));
+        b.put("windows", java.util.Arrays.<Object>asList(rhd ? astWin : drvWin, rhd ? drvWin : astWin, open(w[2]), open(w[3])));
         b.put("sunroof", sunroof());
+        b.put("driverSide", rhd ? "right" : "left");
         return b;
+    }
+
+    /** the driver sits on the right: persist.sys.climate.rhd is 1 (ccNC Camera and the climate app read the same) */
+    static boolean rightHandDrive() {
+        return "1".equals(Daemon.prop("persist.sys.climate.rhd").trim());
+    }
+
+    /** BCMManager.lockDoor: true locks, false unlocks; null when sent, else why not */
+    static String lockDoor(boolean lock) {
+        Object m = bcm;
+        if (m == null) return "no BCM";
+        try {
+            m.getClass().getMethod("lockDoor", boolean.class).invoke(m, lock);
+            return null;
+        } catch (Throwable e) {
+            return Log.describe(e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null ? e.getCause() : e);
+        }
     }
 
     /** 1 open, 0 closed, else null */

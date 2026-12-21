@@ -51,6 +51,8 @@ public final class Daemon {
                 return System.currentTimeMillis();
             }
         });
+        hub.walkAway = new WalkAway(new File(DIR, "walkaway"));
+        hub.walkAway.start(hub);
         Managers.onBody = new Runnable() {
             public void run() {
                 hub.bodyChanged();
@@ -208,6 +210,7 @@ public final class Daemon {
         else Log.i("setup", "warming " + warming);
         for (String line : hub.car.probe()) Log.i("setup", line);
         Log.i("setup", "phones stored " + hub.store.phones().size() + " of " + Store.MAX_PHONES);
+        Log.i("setup", hub.walkAway.status() + ", driver on the " + (Managers.rightHandDrive() ? "right" : "left"));
     }
 
     private static String uid() {

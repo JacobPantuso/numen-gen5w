@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
             WHITE = 0xFFFFFFFF, SECONDARY = 0xFF8E8E93, ACCENT = 0xFFE8E4DA, POSITIVE = 0xFF56C07A,
             WARNING = 0xFFE0AA4C, WARNING_WASH = 0xFF3A2D17, CRITICAL = 0xFFE0655A, CRITICAL_WASH = 0xFF3A201E,
             CLIMATE = 0xFFE08A4C, CLIMATE_WASH = 0xFF2B211A, POSITIVE_WASH = 0xFF16301F, SCRIM = 0xB3000000;
-    static final int FEAT_X = 1136, FEAT_W = 720, FEAT_ROW_H = 106;
+    static final int FEAT_X = 1136, FEAT_W = 720, FEAT_ROW_H = 88;
     /** the status groups under Features after Preconditioning, in the daemon's FEATURES names, and their titles */
     static final String[] FEAT_GROUPS = {"soc", "charging", "body"};
     static final String[] FEAT_TITLES = {"Battery Level", "Charging Status", "Doors and Trunk"};
@@ -82,6 +82,10 @@ public final class MainActivity extends Activity {
     private long condAt;
     private final long[] featAt = new long[FEAT_GROUPS.length];
     private final boolean[] featHas = new boolean[FEAT_GROUPS.length];
+    // WALKAWAY: on or off, what it is doing, and when it last locked (0: not this power cycle)
+    private boolean walkOn;
+    private String walkState = "off";
+    private long walkLockAt;
 
     // the remove confirmation, the errors, and the pairing in progress
     private Phone pendingRemove;
@@ -305,6 +309,7 @@ public final class MainActivity extends Activity {
         String c = cond;
         boolean open = false;
         final long[] at = new long[FEAT_GROUPS.length + 1];
+        final String[] walk = {null};
         final boolean[] has = new boolean[FEAT_GROUPS.length];
         try {
             JSONArray arr = new JSONObject(CtlClient.ask("PHONES")).getJSONArray("phones");
@@ -331,6 +336,12 @@ public final class MainActivity extends Activity {
                 java.util.Arrays.fill(at, 0);
                 java.util.Arrays.fill(has, false);
             }
+            try {
+                String w = CtlClient.ask("WALKAWAY");
+                if (w.startsWith("WALKAWAY ")) walk[0] = w;
+            } catch (Exception e) {
+                walk[0] = null;
+            }
         }
         final boolean answering = ok, pairing = open;
         final String condNow = c;
@@ -356,6 +367,7 @@ public final class MainActivity extends Activity {
                         featAt[i] = at[i + 1];
                         featHas[i] = has[i];
                     }
+                    if (walk[0] != null) parseWalk(walk[0]);
                     pairingOpen = pairing;
                     if (added != null && screen.equals("pair")) {
                         pairedName = added;
@@ -749,10 +761,58 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** WALKAWAY on=0|1 state=<word> lastLock=<ms> */
+    private void parseWalk(String line) {
+        for (String kv : line.split(" ")) {
+            if (kv.startsWith("on=")) walkOn = kv.equals("on=1");
+            else if (kv.startsWith("state=")) walkState = kv.substring(6);
+            else if (kv.startsWith("lastLock=")) {
+                try {
+                    walkLockAt = Long.parseLong(kv.substring(9));
+                } catch (NumberFormatException e) {
+                    walkLockAt = 0;
+                }
+            }
+        }
+    }
+
+    /** turns walk-away lock on or off from its pill */
+    private void toggleWalk() {
+        if (preview != null) {
+            walkOn = !walkOn;
+            render();
+            return;
+        }
+        final String[] reply = {null};
+        final Runnable[] done = {null};
+        done[0] = new Runnable() {
+            public void run() {
+                if (reply[0] != null && reply[0].startsWith("WALKAWAY ")) parseWalk(reply[0]);
+                render();
+            }
+        };
+        ask("WALKAWAY " + (walkOn ? "off" : "on"), done, reply);
+    }
+
+    /** the walk-away row's second line */
+    private String walkWhen() {
+        if (!walkOn) return "Locks the car when your phone leaves";
+        if (walkState.equals("locking") || walkState.equals("locked")) {
+            return walkLockAt > 0 ? "Locked " + ago(walkLockAt) : "Car is locked";
+        }
+        if (walkState.equals("armed")) return "Armed";
+        if (walkState.equals("door_open")) return "Waiting for the doors to close";
+        if (walkState.equals("phone_near")) return "Your phone is near";
+        if (walkState.equals("no_phone")) return "No phone seen yet";
+        if (walkState.equals("driving")) return "Arms when the car is off";
+        return "Arms after the next drive";
+    }
+
     /** one row of the features card: its title, a state pill, and when it was last updated */
     static final class Feature {
         final String title, state, when;
         final int fg, bg;
+        View.OnClickListener click;
 
         Feature(String title, String state, int fg, int bg, String when) {
             this.title = title;
@@ -809,6 +869,14 @@ public final class MainActivity extends Activity {
                 out.add(new Feature(FEAT_TITLES[i], "On", POSITIVE, POSITIVE_WASH, "Updated " + ago(at)));
             }
         }
+        Feature walk = new Feature("Walk-Away Lock", walkOn ? "On" : "Off", walkOn ? POSITIVE : SECONDARY,
+                walkOn ? POSITIVE_WASH : SEPARATOR, walkWhen());
+        walk.click = new View.OnClickListener() {
+            public void onClick(View v) {
+                toggleWalk();
+            }
+        };
+        out.add(walk);
         return out;
     }
 
@@ -821,10 +889,16 @@ public final class MainActivity extends Activity {
             Feature f = rows.get(i);
             int y = ROWS_Y + 11 + i * FEAT_ROW_H;
             int pw = 48 + 14 * f.state.length();
+            if (f.click != null) pw = Math.max(pw, 110);   // a tappable pill: wide enough to hit
             int tw = FEAT_W - 80 - pw - 24;   // the title and the time stop short of the pill
-            text(f.title, 28, WHITE, true, FEAT_X + 40, y + 16, tw, 40);
-            text(f.when, 22, SECONDARY, false, FEAT_X + 40, y + 58, tw, 32);
-            badge(f.state, FEAT_X + FEAT_W - 40 - pw, y + 27, pw, 52, f.fg, f.bg);
+            text(f.title, 28, WHITE, true, FEAT_X + 40, y + 8, tw, 40);
+            text(f.when, 22, SECONDARY, false, FEAT_X + 40, y + 48, tw, 32);
+            if (f.click != null) {
+                TextView p = pill(f.state, FEAT_X + FEAT_W - 40 - pw, y + 16, pw, 56, f.bg, f.fg, f.click);
+                p.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(24));
+            } else {
+                badge(f.state, FEAT_X + FEAT_W - 40 - pw, y + 18, pw, 52, f.fg, f.bg);
+            }
             if (i < rows.size() - 1) box(FEAT_X + 40, y + FEAT_ROW_H - 1, FEAT_W - 80, 1, SEPARATOR, 0);
         }
     }
