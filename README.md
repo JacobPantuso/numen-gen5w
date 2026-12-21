@@ -1,76 +1,87 @@
-# numen.link: the Numen link on the head unit
+# Numen Gen5W
 
-The head unit's side of the Numen iPhone link. The contract is `docs/protocol.md`; `docs/test-vectors.json` holds fixed
-inputs and the outputs of this code, for the iOS side to check against.
+A NEMESIS package that links your Hyundai, Kia or Genesis Gen5W head unit to the **Numen** iPhone app. With it, Numen
+gets your car's live state straight from the head unit while you drive with CarPlay, with no OBD adapter needed, and can
+ask the car to warm its battery before a fast charger.
 
-| Path | What it is |
-|------|------------|
-| `native/src/numen/` | The daemon (Java 7): `Daemon` (loop, `run` / `methods`), `Link` (handshake and session), `Wire` (framing, session frames), `Crypto` (HKDF, MACs), `Json`, `Base64`, `Store` (`/data/nemesis/numen`), `Hub` (shared state, pairing, auth guard), `Car` (reflection reads), `Cond` / `Warm` (battery warming: the car calls, leases), `Discovery` (ARP), `Ctl` and `CtlSocket` (`numen.ctl`) |
-| `native/test/numen/` | `Tests` (desktop JVM: primitives, RFC vectors, framing, pairing and reconnect against a fake phone, lockout, store, control) and `Vectors` (writes `docs/test-vectors.json`) |
-| `native/src/numen/Log.java` | The log: one line per event to logcat (tag `Numen`) and `/data/nemesis/numen/numen.log`, rotated to `numen.log.1` at 512 KB |
-| `native/build.sh` | Builds `bin/numen.jar` (dex, API 19) with javac `--release 7` and d8 |
-| `native/test.sh` | Runs the tests on this machine (154 checks) and rewrites `docs/test-vectors.json` |
-| `svc/numen.sh` | The service (toolbox only): `CLASSPATH=bin/numen.jar app_process /system/bin numen.Daemon run` |
-| `scripts/post.sh` | Creates `/data/nemesis/numen` (mode 700) |
-| `app/` | The Numen screen (Android, API 19, Java 7 level): `app/build.sh`, sources, `app/build/` (not committed) |
+![The Numen screen on the head unit](docs/head-unit.png)
 
-## The daemon
+## What it does
 
-- One link thread per phone address in the ARP table (at most four), so a connected phone doesn't block pairing another.
-- The phone is dropped after 15 s without a frame from it; its conditioning requests are released.
-- Head unit shutdown (SIGTERM or the shutdown hook) sends `shutdown` with `head_unit_off`.
-- A corrupt `phones.json` or `car.json` is moved aside (`.bad`) and logged; the daemon goes on.
-- Condition ids are per phone: the car sees `<4 bytes of phoneId>.<id>`. A charger request's lease never outlives the phone's.
+When your iPhone is connected over CarPlay, the head unit sends Numen:
 
-## numen.ctl (the screen's commands, one per connection)
+| | |
+|---|---|
+| **Battery** | Battery level, range, and the lowest cell temperature |
+| **Charging** | AC or DC, minutes to full, and the charge limits |
+| **Doors** | Each door, the trunk, the hood, the lock, the windows and the sunroof, the moment they change |
+| **Energy** | Odometer, energy left in the pack, and this trip's energy: driving, climate, electronics, battery care and regen |
+| **Preconditioning** | Numen can ask the car to warm the battery on the way to a charger, and sees whether it is warming |
 
-`PAIR_OPEN` (the QR payload, or `ERR not_park|full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
-`STATE` (pairing, counts), `COND` (the warming STATE line), `CAR` (`CAR <name>`), `FEATURES` (JSON: when the warming state last changed, and
-when battery level, charging and doors and trunk last went to a phone and whether the car had a value), `WALKAWAY [on|off]`
-(`WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|-`, also `WALKAWAY line <dBm>`; see Walk-away lock below), `LOG [n]` (the last n
-lines, default 200, at most 500).
+It also adds **Walk-Away Lock** (off until you turn it on): after you switch the car off and get out, the head unit
+locks the doors once your phone walks away.
 
-## Walk-away lock
+The head unit's **Numen** app (on the home screen and in NEMESIS) shows your paired phones, what Numen is using right
+now, and the Walk-Away Lock switch.
 
-Off by default; the Walk-Away Lock row on the Features card turns it on (kept in `/data/nemesis/numen/walkaway`). It arms
-when the car leaves READY, and locks the car (BCMManager.lockDoor) once a door has been opened and shut since, every door
-and the tailgate are shut, the car reads unlocked, and the phone walked away, by its Wi-Fi signal at the head unit's
-access point (bin/numen-rssi, from native/rssi: Broadcom's per-station RSSI, read after a ping so it is fresh). Smoothed
-(median of 3, 0.6 moving average), the signal at or below the line (`WALKAWAY line <dBm>`, default -70) for 3 s, or 6 dB
-past it for 1 s, locks. A phone that goes silent locks only if its signal was already within 10 dB of the line; one that
-vanishes while strong (the access point or its Wi-Fi went down) never does. Every clock starts at the last door shutting at
-the earliest. Unlocking re-arms it. A daemon that starts with the car already off doesn't arm. Logged under `walkaway`.
+## Requirements
 
-## First setup logs
+- A Gen5W head unit running NEMESIS. Built and tested on an IONIQ 6 (CEEV CAN firmware); other Gen5W EVs should work,
+  and the readings a car doesn't have simply stay empty.
+- The Numen app on your iPhone, connected to the car with wireless CarPlay.
 
-The first lines after the service starts are the setup report: package, model, CAN, uid, the `ro.build.product*` properties,
-whether `wlan0` exists, the wlan0 ARP addresses (no hardware addresses), the warming state, and every car read with its raw
-value or its exception. Then discovery, connect results, hello, auth results (with the reason), pairing opened, closed, expired
-and failed, phones stored, replaced and removed (name and six characters of the id), every condition request and its
-reply, every warming start, stop and car refusal (tag `warm`), and a status summary each minute. Keys, MACs, nonces and the QR payload are never logged.
+## Install
 
-## The Numen screen
+Install **Numen** from the NEMESIS store, or put `numen.link-1.8.0.zip` (from
+[Releases](../../releases)) on a USB stick and install it through NEMESIS.
 
-`app/` builds `Numen.apk` (`app/build.sh`; the car build targets API 19, with no shared uid). `numen.ctl` accepts root, system,
-and the app's own uid, found by package name in `/data/system/packages.list`. `TARGET_SDK=30 DEBUGGABLE=1 app/build.sh` makes
-`Numen-emulator.apk` for the emulator: debuggable, never shipped. The screen shows fake data with the intent extra `preview=home|home-off|home-empty|remove-confirm|pair|paired|error-park|error-full|error-paused|log|welcome`.
-The home screen lists the phones and Features: Preconditioning, Battery Level, Charging Status and Doors and Trunk, each with
-its state and when it was last updated, and Walk-Away Lock, whose pill turns it on and off.
-Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `[app.1]`). Screenshots: `screenshots/android/`.
+## Pair your iPhone
 
-## Not done
+1. With the car in **Park**, open **Numen** on the head unit and tap **Pair New Phone**. A QR code shows for 2 minutes.
+2. On your iPhone, open Numen › Settings › Head Unit › **Connect** and scan the code.
+3. The head unit shows *iPhone is paired*. From now on Numen connects by itself whenever CarPlay does.
 
-- Pack temperature and gear are not read by the daemon yet (no car call is known): the status sends them as null and the screen
-  leaves the pack line out.
-- Nothing is verified on the car: the setup report, the numen.ctl access from the app (its uid via packages.list), and the car's READY flag
-  lookup are unconfirmed until the first install.
+Up to four phones can be paired. Remove one from the head unit's phone list, or from Numen.
 
-Needs no other package. Battery warming is `Warm`: the car's own navigation calls on the HEV service, by reflection from the
-daemon (root). It starts only while the car's indicator is off and stops only what it started (EV Routing 1.3.2 also starts only while it is
-off), so EV Routing and the car's navigation keep their own warming. Gap, both ways: a start in its first 2 min (indicator not
-on yet) looks idle, so both may start and the first to stop ends it for both; each starts again on its next check.
-The daemon sends no other car write.
+## How it works
 
-Car reads known so far: READY (`IHEVService.getHEVStatus(44)`), the owner's conditioning setting (`getHEVStatus(94)`) and the
-conditioning indicator (`IBCMService.getBattCondIndSta()`). Everything else is null in the status and out of `caps` until its call
-is found: `numen.Daemon methods` prints the methods of both stubs on the car.
+- **Over CarPlay's own Wi-Fi.** Wireless CarPlay puts your iPhone on the head unit's Wi-Fi. The package finds the phone
+  there and connects to Numen, which listens while CarPlay is up. The head unit opens no port of its own, and nothing
+  goes to the internet or any server.
+- **Paired with a one-time code.** The QR code carries a single-use secret. Pairing turns it into a key that only your
+  phone and this head unit hold. Every message after that is signed with it, so another device on the Wi-Fi can't send
+  the car commands or pretend to be your phone.
+- **Read from the car itself.** The package reads the same services the car's own apps use (the EV, door and cluster
+  services). It changes nothing in the car's software and needs no other package.
+- **Sends only what changed.** After Numen subscribes, the head unit sends one full status, then only what changes, at
+  most once a second. Door, lock and window changes go out the instant they happen.
+- **Battery warming** uses the same calls the car's own navigation makes when it routes to a fast charger. It only
+  starts while the car isn't already warming, and only stops what it started.
+
+### Walk-Away Lock
+
+Turn it on with the switch on the head unit's Numen screen. Numen then switches off its own walk-away lock (and the
+WiCAN's) so the car only ever gets one lock.
+
+- It arms when you switch the car off, and waits for a door to open and shut (someone got out).
+- It reads your phone's Wi-Fi signal at the head unit. When the signal stays weak for a few seconds, or drops sharply,
+  and every door and the trunk are shut, it locks the car, once.
+- It never locks while the car is on, out of Park, with a door open, or when it can't read the doors or the lock.
+- A phone that just disappears while its signal is still strong (the Wi-Fi switching off, someone still in the car)
+  doesn't lock the car.
+- Unlocking the car re-arms it.
+
+The head unit stays on for a few minutes after you walk away, which is how it sees you go.
+
+## Troubleshooting
+
+Tap **Setup Log** on the head unit's Numen screen. It lists what the package found on your car at start-up (each reading
+and whether it works) and every connection, so it's the first thing to send when something doesn't work.
+
+## For developers
+
+The link protocol is [docs/protocol.md](docs/protocol.md) and the code layout, control commands and build steps are in
+[docs/development.md](docs/development.md).
+
+- `native/build.sh` builds the daemon (`bin/numen.jar`), `native/rssi/build.sh` the Wi-Fi signal tool
+  (`bin/numen-rssi`, Android NDK), `app/build.sh` the head-unit app; `native/test.sh` runs the tests.
