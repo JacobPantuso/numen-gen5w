@@ -66,6 +66,7 @@ final class Managers {
                     battery(ctx);
                     body(ctx);
                     made.countDown();
+                    retry(ctx, new android.os.Handler(Looper.myLooper()), 0);
                     Looper.loop();
                 } catch (Throwable e) {
                     Log.w("car", "managers not started: " + Log.describe(e));
@@ -84,6 +85,54 @@ final class Managers {
         }
     }
 
+    /** told when a manager comes up late (the car's services start after the daemon on a cold boot): the caps changed */
+    static volatile Runnable onCaps;
+    /** a failed first try is logged once, not on every retry */
+    private static boolean warnedGear, warnedCluster, warnedBody;
+    static final long RETRY_MS = 5000, RETRY_FOR_MS = 10 * 60 * 1000;
+
+    /**
+     * On a cold boot the daemon starts before the car's BCM, cluster and PGS services, and the first try fails: try the
+     * missing ones again every RETRY_MS for RETRY_FOR_MS. One that comes up changes what the car can read, so the phones
+     * are told (onCaps) to reconnect and get the new caps in hello.
+     */
+    private static void retry(final Context ctx, final android.os.Handler h, final long waited) {
+        if (pgs != null && cluster && body) return;
+        if (waited >= RETRY_FOR_MS) {
+            Log.w("car", "gave up on " + (pgs == null ? "gear " : "") + (cluster ? "" : "cluster ") + (body ? "" : "doors"));
+            return;
+        }
+        h.postDelayed(new Runnable() {
+            public void run() {
+                boolean more = false;
+                if (pgs == null) gear(ctx);
+                if (!cluster) {
+                    battery(ctx);
+                    if (cluster) {
+                        Log.i("car", "cluster battery info up after " + (waited + RETRY_MS) / 1000 + " s");
+                        more = true;
+                    }
+                }
+                if (!body) {
+                    body(ctx);
+                    if (body) {
+                        Log.i("car", "doors and windows up after " + (waited + RETRY_MS) / 1000 + " s");
+                        more = true;
+                    }
+                }
+                Runnable r = onCaps;
+                if (more && r != null) {
+                    try {
+                        r.run();
+                    } catch (Throwable e) {
+                        Log.w("car", "caps change not passed on: " + Log.describe(e));
+                    }
+                }
+                retry(ctx, h, waited + RETRY_MS);
+            }
+        }, RETRY_MS);
+    }
+
     private static void gear(Context ctx) {
         try {
             Class<?> k = Class.forName("com.hkmc.pgs.PgsManager");
@@ -96,7 +145,8 @@ final class Managers {
             }
             pgs = p;
         } catch (Throwable e) {
-            Log.w("car", "gear unavailable: " + Log.describe(e));
+            if (!warnedGear) Log.w("car", "gear unavailable: " + Log.describe(e) + " (trying again every 5 s)");
+            warnedGear = true;
         }
     }
 
@@ -130,7 +180,8 @@ final class Managers {
             });
             cluster = true;
         } catch (Throwable e) {
-            Log.w("car", "cluster battery info unavailable: " + Log.describe(e));
+            if (!warnedCluster) Log.w("car", "cluster battery info unavailable: " + Log.describe(e) + " (trying again every 5 s)");
+            warnedCluster = true;
         }
     }
 
@@ -168,7 +219,8 @@ final class Managers {
             bcm = m;
             body = true;
         } catch (Throwable e) {
-            Log.w("car", "doors and windows unavailable: " + Log.describe(e));
+            if (!warnedBody) Log.w("car", "doors and windows unavailable: " + Log.describe(e) + " (trying again every 5 s)");
+            warnedBody = true;
         }
     }
 

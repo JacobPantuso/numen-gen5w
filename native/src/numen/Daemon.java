@@ -53,6 +53,11 @@ public final class Daemon {
         });
         hub.walkAway = new WalkAway(new File(DIR, "walkaway"));
         hub.walkAway.start(hub);
+        Managers.onCaps = new Runnable() {
+            public void run() {
+                hub.capsChanged();
+            }
+        };
         Managers.onBody = new Runnable() {
             public void run() {
                 hub.bodyChanged();

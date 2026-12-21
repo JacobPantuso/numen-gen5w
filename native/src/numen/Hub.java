@@ -200,6 +200,15 @@ final class Hub {
         for (Link.Session s : open) s.bodyChanged();
     }
 
+    /** the car can read more than it said in hello (Managers came up late): every open session reconnects for new caps */
+    void capsChanged() {
+        List<Link.Session> open;
+        synchronized (this) {
+            open = new ArrayList<Link.Session>(sessions);
+        }
+        for (Link.Session s : open) s.restart("the car can read more now: reconnecting for the new caps");
+    }
+
     /** head unit shutdown: every open session gets its final status and the shutdown with the reason */
     void shutdown(String reason) {
         List<Link.Session> open;

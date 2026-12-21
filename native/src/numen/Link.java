@@ -654,6 +654,12 @@ final class Link {
             send(msg, now);
         }
 
+        /** ends the session without a shutdown, so the daemon reconnects at once and sends a fresh hello */
+        void restart(String why) {
+            endReason = why;
+            inbox.add(CLOSED);
+        }
+
         /** the car reported a door, lock or window change: handled on the session's thread, at once */
         void bodyChanged() {
             if (running) inbox.add(BODY);
