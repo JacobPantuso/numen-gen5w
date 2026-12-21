@@ -469,7 +469,7 @@ final class Link {
                 fields = fieldList(o.get("fields"));
                 Object mi = o.get("minIntervalMs");
                 if (mi instanceof Number) minInterval = Math.max(200, Math.min(60000, ((Number) mi).longValue()));
-                Log.i("link", "subscribed: " + fields.length + " groups, every " + minInterval + " ms");
+                Log.i("link", "subscribed: " + fields.length + " groups (" + join(fields) + "), every " + minInterval + " ms");
                 status(now, false, snap, false);
             } else if ("condition".equals(t) || "condition_stop".equals(t)) {
                 String id = o.get("id") instanceof String ? (String) o.get("id") : null;
@@ -716,6 +716,12 @@ final class Link {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             for (int i = 0; i < kv.length; i += 2) m.put(kv[i], kv[i + 1]);
             return m;
+        }
+
+        private static String join(String[] a) {
+            StringBuilder b = new StringBuilder();
+            for (String f : a) b.append(b.length() == 0 ? "" : " ").append(f);
+            return b.toString();
         }
 
         private static String[] fieldList(Object o) {

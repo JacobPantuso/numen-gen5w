@@ -54,7 +54,8 @@ public final class MainActivity extends Activity {
             WHITE = 0xFFFFFFFF, SECONDARY = 0xFF8E8E93, ACCENT = 0xFFE8E4DA, POSITIVE = 0xFF56C07A,
             WARNING = 0xFFE0AA4C, WARNING_WASH = 0xFF3A2D17, CRITICAL = 0xFFE0655A, CRITICAL_WASH = 0xFF3A201E,
             CLIMATE = 0xFFE08A4C, CLIMATE_WASH = 0xFF2B211A, POSITIVE_WASH = 0xFF16301F, SCRIM = 0xB3000000;
-    static final int FEAT_X = 1136, FEAT_W = 720, FEAT_ROW_H = 88;
+    /** home: phones on the left (PHONES_W), features as tiles on the right, two to a row, the last across both */
+    static final int PHONES_W = 640, FEAT_X = 64 + PHONES_W + 32, FEAT_W = 1856 - FEAT_X, FEAT_GAP = 16;
     /** the status groups under Features after Preconditioning, in the daemon's FEATURES names, and their titles */
     static final String[] FEAT_GROUPS = {"soc", "charging", "body"};
     static final String[] FEAT_TITLES = {"Battery Level", "Charging Status", "Doors and Trunk"};
@@ -730,14 +731,14 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < phones.size() && i < 4; i++) {
             final Phone p = phones.get(i);
             int y = ROWS_Y + i * (ROW_H + ROW_GAP);
-            box(64, y, 1040, ROW_H, SURFACE, 24);
+            box(64, y, PHONES_W, ROW_H, SURFACE, 24);
             box(88, y + 24, 56, 56, SUNKEN, 14);
             outline(105, y + 33, 22, 38, SECONDARY, 3, 6);
-            text(p.name, 30, WHITE, true, 168, y + 14, 680, 40);
+            text(p.name, 30, WHITE, true, 168, y + 14, PHONES_W - 104 - 160, 40);
             box(168, y + 66, 12, 12, p.connected ? POSITIVE : SECONDARY, 6);
-            if (p.connected) text("Connected now", 24, POSITIVE, false, 188, y + 54, 600, 36);
-            else text("Last seen " + ago(p.lastSeen), 24, SECONDARY, false, 188, y + 54, 600, 36);
-            TextView remove = textCenter("Remove", 26, SECONDARY, false, 880, y + 12, 200, 80);
+            if (p.connected) text("Connected now", 24, POSITIVE, false, 188, y + 54, PHONES_W - 124 - 160, 36);
+            else text("Last seen " + ago(p.lastSeen), 24, SECONDARY, false, 188, y + 54, PHONES_W - 124 - 160, 36);
+            TextView remove = textCenter("Remove", 26, SECONDARY, false, 64 + PHONES_W - 168, y + 12, 152, 80);
             remove.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     pendingRemove = p;
@@ -750,11 +751,11 @@ public final class MainActivity extends Activity {
     }
 
     private void renderEmptyPhones() {
-        box(64, ROWS_Y, 1040, 446, SURFACE, 28);
-        outline(554, ROWS_Y + 64, 60, 96, SECONDARY, 5, 14);
-        textCenter("No phones yet", 36, WHITE, true, 64, 420, 1040, 50);
-        textCenter("Pair Numen on your iPhone to see conditioning and battery here.", 26, SECONDARY, false, 120, 476, 928, 40);
-        pill("Pair New Phone", 394, 560, 380, 88, ACCENT, CANVAS, new View.OnClickListener() {
+        box(64, ROWS_Y, PHONES_W, 446, SURFACE, 28);
+        outline(64 + PHONES_W / 2 - 30, ROWS_Y + 64, 60, 96, SECONDARY, 5, 14);
+        textCenter("No phones yet", 36, WHITE, true, 64, 420, PHONES_W, 50);
+        textCenter("Pair Numen on your iPhone to start.", 26, SECONDARY, false, 64, 476, PHONES_W, 40);
+        pill("Pair New Phone", 64 + (PHONES_W - 380) / 2, 560, 380, 88, ACCENT, CANVAS, new View.OnClickListener() {
             public void onClick(View v) {
                 pairNew();
             }
@@ -880,26 +881,32 @@ public final class MainActivity extends Activity {
         return out;
     }
 
-    /** the features card: what Numen has turned on and when each was last updated */
+    /** the features: a tile each, two to a row, the last (Walk-Away Lock) across the whole width */
     private void renderFeatures() {
         text("FEATURES", 24, SECONDARY, true, FEAT_X, 196, 500, 36);
-        box(FEAT_X, ROWS_Y, FEAT_W, 446, SURFACE, 28);
         List<Feature> rows = features();
+        int cols = 2, tileW = (FEAT_W - FEAT_GAP) / cols;
+        int lines = (rows.size() + 1) / cols;
+        int tileH = (446 - FEAT_GAP * (lines - 1)) / lines;
         for (int i = 0; i < rows.size(); i++) {
             Feature f = rows.get(i);
-            int y = ROWS_Y + 11 + i * FEAT_ROW_H;
+            boolean wide = i == rows.size() - 1 && rows.size() % cols == 1;
+            int x = FEAT_X + (i % cols) * (tileW + FEAT_GAP), y = ROWS_Y + (i / cols) * (tileH + FEAT_GAP);
+            int w = wide ? FEAT_W : tileW;
+            box(x, y, w, tileH, SURFACE, 24);
             int pw = 48 + 14 * f.state.length();
-            if (f.click != null) pw = Math.max(pw, 110);   // a tappable pill: wide enough to hit
-            int tw = FEAT_W - 80 - pw - 24;   // the title and the time stop short of the pill
-            text(f.title, 28, WHITE, true, FEAT_X + 40, y + 8, tw, 40);
-            text(f.when, 22, SECONDARY, false, FEAT_X + 40, y + 48, tw, 32);
+            if (f.click != null) pw = Math.max(pw, 120);   // a tappable pill: wide enough to hit
+            int tw = w - 64 - pw - 24;   // the title and the time stop short of the pill
+            int top = y + (tileH - 78) / 2;
+            text(f.title, 30, WHITE, true, x + 32, top, tw, 42);
+            text(f.when, 22, SECONDARY, false, x + 32, top + 44, tw, 34);
+            int py = y + (tileH - 56) / 2;
             if (f.click != null) {
-                TextView p = pill(f.state, FEAT_X + FEAT_W - 40 - pw, y + 16, pw, 56, f.bg, f.fg, f.click);
+                TextView p = pill(f.state, x + w - 32 - pw, py, pw, 56, f.bg, f.fg, f.click);
                 p.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(24));
             } else {
-                badge(f.state, FEAT_X + FEAT_W - 40 - pw, y + 18, pw, 52, f.fg, f.bg);
+                badge(f.state, x + w - 32 - pw, py + 2, pw, 52, f.fg, f.bg);
             }
-            if (i < rows.size() - 1) box(FEAT_X + 40, y + FEAT_ROW_H - 1, FEAT_W - 80, 1, SEPARATOR, 0);
         }
     }
 

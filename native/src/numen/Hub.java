@@ -42,6 +42,10 @@ final class Hub {
     private final Map<String, long[]> featureSent = new HashMap<String, long[]>();
     private String condSeen;
     private long condAt;
+    /** System.nanoTime() when condAt was taken: re-dates a condAt taken before the unit's clock was set */
+    private long condNanos;
+    /** before this (2020-01-01) the wall clock is the unit's unset boot clock (2015), not the time */
+    static final long CLOCK_SET_MS = 1577836800000L;
 
     /** an open pairing: the id (8 bytes, in the QR), the secret s (in the QR) and when the QR stops being valid */
     static final class Pairing {
@@ -255,6 +259,7 @@ final class Hub {
             if (!key.equals(condSeen)) {
                 condSeen = key;
                 condAt = clock.now();
+                condNanos = System.nanoTime();
             }
         }
         return st;
@@ -279,6 +284,11 @@ final class Hub {
         condState();
         StringBuilder sb = new StringBuilder("{");
         synchronized (featureLock) {
+            long now = clock.now();
+            if (condAt > 0 && condAt < CLOCK_SET_MS && now >= CLOCK_SET_MS) {
+                // the head unit booted with its clock at 2015 and set it since: the same moment on today's clock
+                condAt = now - (System.nanoTime() - condNanos) / 1000000L;
+            }
             sb.append("\"condition\":{\"at\":").append(condAt).append('}');
             for (String g : FEATURES) {
                 long[] v = featureSent.get(g);
