@@ -84,9 +84,10 @@ Head unit → phone:
 - `{"t":"status", ...}`: the first after `subscribe` is full; later ones carry only top-level keys that changed.
   A value the car can't read is `null`. `ready` and `gear` are always included, subscribed or not; other fields only
   when subscribed. Fields:
-  - `ready` bool, `gear` "P"|"R"|"N"|"D"|null
-  - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number
+  - `ready` bool, `gear` "P"|"R"|"N"|"D"|null (Gen5W: "P", "N" or null; R and D aren't told apart there)
+  - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number (Gen5W: the lowest cell only, max null)
   - `charging`: `{"plugged":bool,"plug":"ac"|"dc"|null,"active":bool,"powerKw":number,"minToFull":int,"limitAc":int,"limitDc":int}`
+    (Gen5W: `plugged` and `plug` only while charging, null otherwise; `powerKw` null)
   - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool}`
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`

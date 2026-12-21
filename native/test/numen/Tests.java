@@ -56,6 +56,7 @@ public final class Tests {
         corruptFiles();
         logging();
         control();
+        carValues();
         WarmTests.run();
         controlUids();
         System.out.println(fails == 0 ? "all " + checks + " checks passed" : fails + " of " + checks + " FAILED");
@@ -72,6 +73,9 @@ public final class Tests {
         public int setting() { return setting; }
         public int indicator() { return indicator; }
         public String gear() { return gear; }
+        public int parked() { return gear == null ? -1 : "P".equals(gear) ? 1 : 0; }
+        public List<String> caps() { return new ArrayList<String>(); }
+        public Map<String, Object> values() { return new java.util.LinkedHashMap<String, Object>(); }
         public List<String> probe() { return new ArrayList<String>(); }
     }
 
@@ -1103,6 +1107,29 @@ public final class Tests {
             sb.append(p.contains(x) ? "rwx".charAt(x.ordinal() % 3) : '-');
         }
         return sb.toString();
+    }
+
+    /** the car's readings as the protocol sends them (values from this Ioniq 6, 2026-12-21) */
+    static void carValues() {
+        check("soc: 108 half-percent steps is 54 %", Double.valueOf(54.0).equals(Car.Reflect.soc(108)));
+        check("soc: out of range is null", Car.Reflect.soc(255) == null && Car.Reflect.soc(-1) == null);
+        check("range: electric first", Integer.valueOf(223).equals(Car.Reflect.rangeKm(223, 300, 1)));
+        check("range: total when electric is 0xffff", Integer.valueOf(300).equals(Car.Reflect.rangeKm(0xffff, 300, 1)));
+        check("range: miles to km", Integer.valueOf(161).equals(Car.Reflect.rangeKm(100, 100, 2)));
+        check("range: none", Car.Reflect.rangeKm(-1, 65535, 1) == null);
+        Map<String, Object> idle = Car.Reflect.charging(0, 0, 0, 200, 160);
+        check("charging idle: " + Json.write(idle), Json.write(idle).equals(
+                "{\"plugged\":null,\"plug\":null,\"active\":false,\"powerKw\":null,\"minToFull\":null,\"limitAc\":100,\"limitDc\":80}"));
+        Map<String, Object> dc = Car.Reflect.charging(1, 0, 18, 200, 160);
+        check("charging DC: " + Json.write(dc), Boolean.TRUE.equals(dc.get("active")) && "dc".equals(dc.get("plug"))
+                && Integer.valueOf(18).equals(dc.get("minToFull")) && Boolean.TRUE.equals(dc.get("plugged")));
+        check("charging AC", "ac".equals(Car.Reflect.charging(0, 1, 95, 180, 160).get("plug")));
+        check("charging unreadable is null", Car.Reflect.charging(-1, -1, -1, -1, -1) == null);
+        check("pack temp: 11 C", Integer.valueOf(11).equals(Managers.decodeTemp(11)));
+        check("pack temp: raw byte 251 is -5 C", Integer.valueOf(-5).equals(Managers.decodeTemp(251)));
+        check("pack temp: sign-extended -5", Integer.valueOf(-5).equals(Managers.decodeTemp(-5)));
+        check("pack temp: 120 isn't a reading", Managers.decodeTemp(120) == null);
+        check("pack temp: none before an answer", Managers.packTempMinC() == null);
     }
 
     static void control() throws Exception {

@@ -43,6 +43,7 @@ public final class Daemon {
     }
 
     static void run() throws IOException {
+        Managers.start();
         Car.Reflect car = new Car.Reflect();
         final Warm warm = new Warm(new Warm.Reflect(car));
         final Hub hub = new Hub(new Store(new File(DIR)), car, warm, new Hub.Clock() {

@@ -3,11 +3,13 @@ package numen;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * What this car reads. Only what is known on the car is here (ready, the owner's conditioning setting, the conditioning
- * indicator); everything else in the status is null and stays out of caps until its call is found.
+ * What this car reads: ready, the owner's conditioning setting, the conditioning indicator, Park, and the status groups
+ * soc, range, charging and packTemp. Doors and occupancy have no known call yet: null, and out of caps.
  */
 interface Car {
     /** 1 READY, 0 not, -1 unreadable */
@@ -19,8 +21,17 @@ interface Car {
     /** the conditioning indicator: 1 conditioning, 0 not, -1 unreadable */
     int indicator();
 
-    /** the selector: "P", "R", "N", "D", or null while unknown (no call is known yet) */
+    /** the selector: "P", "N", or null (R and D aren't told apart, or unknown) */
     String gear();
+
+    /** 1 in Park, 0 not, -1 unknown */
+    int parked();
+
+    /** the status groups this car can read now, for hello's caps (condition is the link's) */
+    List<String> caps();
+
+    /** the status values by protocol key (soc, rangeKm, packTempMinC, packTempMaxC, charging), null where unread */
+    Map<String, Object> values();
 
     /** the setup report: one line per car read, with its raw value or the exception, and "not found" for the unknown ones */
     List<String> probe();
@@ -56,7 +67,69 @@ interface Car {
         }
 
         public String gear() {
-            return null;   // no call known yet
+            return Managers.gear();
+        }
+
+        public int parked() {
+            return Managers.parked();
+        }
+
+        // HEVManager$HEVFlag ids, as the stock EV app reads them (by name, these numbers as fallbacks)
+        static final int DISPLAY_SOC = 0x19, ELECTRIC_DTE = 0x9, TOTAL_DTE = 0xb, TRIP_UNIT = 0xc,
+                CHARGING_REM_TIME = 0x15, STD_CHA = 0x1c, FAST_CHARGING = 0x28, TARGET_SOC_SLOW = 0x22,
+                TARGET_SOC_QUICK = 0x23;
+
+        public List<String> caps() {
+            List<String> c = new ArrayList<String>();
+            if (hevStatus(DISPLAY_SOC) >= 0) {
+                c.add("soc");
+                c.add("range");
+                c.add("charging");
+            }
+            if (Managers.hasCluster()) c.add("packTemp");
+            return c;
+        }
+
+        public Map<String, Object> values() {
+            Map<String, Object> v = new LinkedHashMap<String, Object>();
+            v.put("soc", soc(hevStatus(DISPLAY_SOC)));
+            v.put("rangeKm", rangeKm(hevStatus(ELECTRIC_DTE), hevStatus(TOTAL_DTE), hevStatus(TRIP_UNIT)));
+            v.put("packTempMinC", Managers.packTempMinC());
+            v.put("packTempMaxC", null);   // the car's battery info carries the lowest cell only
+            v.put("charging", charging(hevStatus(FAST_CHARGING), hevStatus(STD_CHA), hevStatus(CHARGING_REM_TIME),
+                    hevStatus(TARGET_SOC_SLOW), hevStatus(TARGET_SOC_QUICK)));
+            return v;
+        }
+
+        /** the battery level in %: the car sends 0.5 % steps, 0..200; else null */
+        static Double soc(int raw) {
+            return raw >= 0 && raw <= 200 ? Double.valueOf(raw / 2.0) : null;
+        }
+
+        /** the range in km: ELECTRIC_DTE, else TOTAL_DTE (0xffff and up, or negative: none); miles (unit 2) to km */
+        static Integer rangeKm(int electric, int total, int unit) {
+            int r = electric >= 0 && electric < 0xffff ? electric : total >= 0 && total < 0xffff ? total : -1;
+            if (r < 0) return null;
+            return unit == 2 ? Integer.valueOf((int) Math.round(r * 1.609344)) : Integer.valueOf(r);
+        }
+
+        /**
+         * charging as the protocol has it. Charging is FAST_CHARGING (DC) or STD_CHA (AC) above 0. plugged and plug are
+         * only known while it charges (null otherwise: a plugged car that isn't charging can't be told yet); powerKw
+         * has no known reading. minToFull while charging; the limits in %.
+         */
+        static Map<String, Object> charging(int fast, int std, int remMin, int limitAc, int limitDc) {
+            if (fast < 0 && std < 0) return null;
+            boolean active = fast > 0 || std > 0;
+            Map<String, Object> c = new LinkedHashMap<String, Object>();
+            c.put("plugged", active ? Boolean.TRUE : null);
+            c.put("plug", fast > 0 ? "dc" : std > 0 ? "ac" : null);
+            c.put("active", Boolean.valueOf(active));
+            c.put("powerKw", null);
+            c.put("minToFull", active && remMin >= 0 && remMin < 0xffff ? Integer.valueOf(remMin) : null);
+            c.put("limitAc", limitAc >= 0 && limitAc <= 200 ? Integer.valueOf(limitAc / 2) : null);
+            c.put("limitDc", limitDc >= 0 && limitDc <= 200 ? Integer.valueOf(limitDc / 2) : null);
+            return c;
         }
 
         public List<String> probe() {
@@ -81,8 +154,14 @@ interface Car {
                     return b.getClass().getMethod("getBattCondIndSta").invoke(b);
                 }
             }));
-            out.add("car gear: not found (no call known yet)");
-            for (String f : new String[]{"soc", "packTemp", "range", "charging", "body", "occupancy"}) {
+            out.add("car park PgsManager.getGearPStatus: " + (parked() == -1 ? "unknown" : parked() == 1 ? "P" : "not P"));
+            out.add("car soc DISPLAY_SOC: raw " + hevStatus(DISPLAY_SOC));
+            out.add("car range ELECTRIC_DTE / TOTAL_DTE / TRIP_UNIT: raw " + hevStatus(ELECTRIC_DTE) + " / "
+                    + hevStatus(TOTAL_DTE) + " / " + hevStatus(TRIP_UNIT));
+            out.add("car charging FAST / STD / REM_TIME: raw " + hevStatus(FAST_CHARGING) + " / " + hevStatus(STD_CHA)
+                    + " / " + hevStatus(CHARGING_REM_TIME));
+            out.add("car packTemp: cluster battery info " + (Managers.hasCluster() ? "listening" : "unavailable"));
+            for (String f : new String[]{"body", "occupancy"}) {
                 out.add("car " + f + ": not found (no call known yet)");
             }
             return out;

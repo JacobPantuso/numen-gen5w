@@ -163,6 +163,7 @@ final class Link {
 
     private List<Object> caps() {
         List<Object> c = new ArrayList<Object>();
+        c.addAll(hub.car.caps());
         if (hub.car.indicator() >= 0) c.add("condition");
         return c;
     }
@@ -219,17 +220,18 @@ final class Link {
 
     /** what the car said at the last poll: the values the status is made of */
     static final class Snap {
-        static final Snap EMPTY = new Snap(-1, -1, -1, null, Session.offCondition());
+        static final Snap EMPTY = new Snap(-1, -1, -1, null, Session.offCondition(), new LinkedHashMap<String, Object>());
         final int ready, setting, indicator;
         final String gear;
-        final Map<String, Object> cond;
+        final Map<String, Object> cond, values;
 
-        Snap(int ready, int setting, int indicator, String gear, Map<String, Object> cond) {
+        Snap(int ready, int setting, int indicator, String gear, Map<String, Object> cond, Map<String, Object> values) {
             this.ready = ready;
             this.setting = setting;
             this.indicator = indicator;
             this.gear = gear;
             this.cond = cond;
+            this.values = values;
         }
     }
 
@@ -352,7 +354,7 @@ final class Link {
                                 cond = parseState(hub.condState());
                                 nextState = now + STATE_MS;
                             }
-                            snap = new Snap(ready, setting, ind, gear, cond);
+                            snap = new Snap(ready, setting, ind, gear, cond, hub.car.values());
                         } catch (Throwable e) {
                             Log.w("car", "read failed: " + Log.describe(e));
                         }
@@ -604,12 +606,12 @@ final class Link {
             v.put("gear", s.gear);
             for (String f : subscribed ? fields : new String[0]) {
                 if (f.equals("condition")) v.put("condition", s.cond);
-                else if (f.equals("soc")) v.put("soc", null);
+                else if (f.equals("soc")) v.put("soc", s.values.get("soc"));
                 else if (f.equals("packTemp")) {
-                    v.put("packTempMinC", null);
-                    v.put("packTempMaxC", null);
-                } else if (f.equals("range")) v.put("rangeKm", null);
-                else if (f.equals("charging")) v.put("charging", null);
+                    v.put("packTempMinC", s.values.get("packTempMinC"));
+                    v.put("packTempMaxC", s.values.get("packTempMaxC"));
+                } else if (f.equals("range")) v.put("rangeKm", s.values.get("rangeKm"));
+                else if (f.equals("charging")) v.put("charging", s.values.get("charging"));
                 else if (f.equals("body")) v.put("body", null);
                 else if (f.equals("occupancy")) v.put("occupancy", null);
             }

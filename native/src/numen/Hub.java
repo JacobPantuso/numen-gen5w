@@ -65,7 +65,7 @@ final class Hub {
         long now = clock.now();
         if (paused(now)) return refuse("ERR paused", "pairing paused for 10 minutes");
         if (store.full()) return refuse("ERR full", "4 phones stored: remove one first");
-        if (car.gear() != null && !"P".equals(car.gear())) return refuse("ERR not_park", "not in Park");
+        if (car.parked() == 0) return refuse("ERR not_park", "not in Park");
         if (pairing != null) Log.i("pair", "pairing reopened: the earlier QR is void");
         pairing = new Pairing(Crypto.random(8), Crypto.random(32), now + PAIR_MS);
         opened++;
