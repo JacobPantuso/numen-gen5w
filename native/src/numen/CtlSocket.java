@@ -86,17 +86,41 @@ final class CtlSocket {
             OutputStream o = c.getOutputStream();
             o.write((reply + "\n").getBytes("UTF-8"));
             o.flush();
-            // the end of the reply: on the car (KitKat) close() alone doesn't reach the screen as the end of the
-            // stream, so it waited out its 5 s timeout and took the reply for a failure
-            c.shutdownOutput();
+            c.shutdownOutput();   // the end of the reply, whatever close() does
         } catch (Throwable t) {
             Log.w("ctl", "control socket: " + Log.describe(t));
         } finally {
-            try {
-                c.close();
-            } catch (Throwable ignored) {
-                // already closed
-            }
+            close(c);
         }
     }
+
+    /**
+     * Closes an accepted connection for good. On KitKat, LocalSocket.close() leaves an accepted socket's descriptor open
+     * (its impl only closes descriptors it made itself): every request leaked one, the screen never saw the end of the
+     * reply, and after a while accept() failed with "Too many open files". So the descriptor is closed here as well.
+     */
+    static void close(LocalSocket c) {
+        java.io.FileDescriptor fd = null;
+        try {
+            fd = c.getFileDescriptor();
+        } catch (Throwable ignored) {
+            // none
+        }
+        // ours first, then the descriptor marked closed (-1), so close() below can't close a number reused meanwhile
+        if (fd != null && fd.valid()) {
+            try {
+                Object os = Class.forName("libcore.io.Libcore").getField("os").get(null);
+                os.getClass().getMethod("close", java.io.FileDescriptor.class).invoke(os, fd);
+                java.io.FileDescriptor.class.getMethod("setInt$", int.class).invoke(fd, -1);
+            } catch (Throwable e) {
+                Log.w("ctl", "control socket descriptor not closed: " + Log.describe(e));
+            }
+        }
+        try {
+            c.close();
+        } catch (Throwable ignored) {
+            // already closed
+        }
+    }
+
 }

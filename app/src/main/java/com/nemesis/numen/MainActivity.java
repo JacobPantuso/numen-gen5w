@@ -1,5 +1,7 @@
 package com.nemesis.numen;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -19,7 +21,10 @@ import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,7 +41,8 @@ import java.util.Set;
  * The Numen screen on the head unit: the phones, the features card, pairing (the QR for Numen to scan), and the
  * daemon's log. Every position is in design pixels on a 1920 x 720 screen and scaled to the real one. It talks only to
  * numen.ctl. With intent extra preview=<screen> it shows fake data and never touches the socket. Screens: home,
- * home-empty, home-off, remove-confirm, pair, paired, log, error-park, error-full, error-paused.
+ * home-empty, home-off, remove-confirm, pair, paired, log, error-park, error-full, error-paused, and welcome (the
+ * intro over home; other previews skip it).
  */
 public final class MainActivity extends Activity {
     static final int DESIGN_W = 1920, DESIGN_H = 720;
@@ -54,11 +60,15 @@ public final class MainActivity extends Activity {
     static final String[] FEAT_TITLES = {"Battery Level", "Charging Status", "Doors and Trunk"};
 
     static final int KIND_OTHER = 0, KIND_PARK = 1, KIND_FULL = 2, KIND_PAUSED = 3;
+    /** the welcome: the icon and wordmark come in, hold, then the home screen crossfades in under them */
+    static final long WELCOME_IN_MS = 600, WELCOME_HOLD_MS = 700, WELCOME_OUT_MS = 400;
 
     private float scale = 1f;
     private String preview;
     private String screen = "home";
     private FrameLayout root;
+    /** the welcome over the screen, outside root so render() never touches it; null once it is gone */
+    private FrameLayout welcome;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     // what the daemon last said
@@ -147,9 +157,12 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        FrameLayout top = new FrameLayout(this);
+        top.setBackgroundColor(CANVAS);
         root = new FrameLayout(this);
-        root.setBackgroundColor(CANVAS);
-        setContentView(root);
+        top.addView(root, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(top);
         preview = getIntent().getStringExtra("preview");
         if (preview != null) {
             usePreview(preview);
@@ -158,12 +171,15 @@ public final class MainActivity extends Activity {
         }
         ui.post(tick);
         render();
+        // a fresh launch only: not a restore, and not a preview other than welcome
+        if (state == null && (preview == null || preview.equals("welcome"))) showWelcome(top);
     }
 
     @Override
     protected void onDestroy() {
         ui.removeCallbacks(poll);
         ui.removeCallbacks(tick);
+        ui.removeCallbacks(welcomeOut);
         super.onDestroy();
     }
 
@@ -522,10 +538,79 @@ public final class MainActivity extends Activity {
     }
 
     private void place(View v, int x, int y, int w, int h) {
+        placeIn(root, v, x, y, w, h);
+    }
+
+    private void placeIn(FrameLayout parent, View v, int x, int y, int w, int h) {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(d(w), d(h));
         lp.leftMargin = d(x);
         lp.topMargin = d(y);
-        root.addView(v, lp);
+        parent.addView(v, lp);
+    }
+
+    // ---- welcome -------------------------------------------------------------------------------------------------
+
+    /** the intro: the Numen icon and wordmark fade and scale in on the canvas; a tap skips it */
+    private void showWelcome(FrameLayout top) {
+        welcome = new FrameLayout(this);
+        welcome.setBackgroundColor(CANVAS);
+        welcome.setClickable(true);   // the home screen underneath gets no taps while it shows
+        welcome.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                endWelcome(150);
+            }
+        });
+        top.addView(welcome, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        int iconS = 200, gap = 32, wordH = 96, y = (DESIGN_H - iconS - gap - wordH) / 2;
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.numen_icon);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        placeIn(welcome, icon, (DESIGN_W - iconS) / 2, y, iconS, iconS);
+        TextView word = new TextView(this);
+        word.setText("Numen");
+        word.setTextSize(TypedValue.COMPLEX_UNIT_PX, d(72));
+        word.setTextColor(ACCENT);
+        word.setTypeface(Typeface.DEFAULT_BOLD);
+        word.setIncludeFontPadding(false);
+        word.setGravity(Gravity.CENTER);
+        placeIn(welcome, word, 0, y + iconS + gap, DESIGN_W, wordH);
+
+        DecelerateInterpolator ease = new DecelerateInterpolator(2f);
+        icon.setAlpha(0f);
+        icon.setScaleX(0.82f);
+        icon.setScaleY(0.82f);
+        icon.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(WELCOME_IN_MS).setInterpolator(ease);
+        word.setAlpha(0f);
+        word.setTranslationY(d(16));
+        word.animate().alpha(1f).translationY(0f).setStartDelay(WELCOME_IN_MS / 3).setDuration(WELCOME_IN_MS)
+                .setInterpolator(ease);
+        root.setAlpha(0f);
+        ui.postDelayed(welcomeOut, WELCOME_IN_MS + WELCOME_HOLD_MS);
+    }
+
+    private final Runnable welcomeOut = new Runnable() {
+        public void run() {
+            endWelcome(WELCOME_OUT_MS);
+        }
+    };
+
+    /** the crossfade to the screen: the welcome fades out as root fades in, then the welcome is removed */
+    private void endWelcome(long ms) {
+        ui.removeCallbacks(welcomeOut);
+        if (welcome == null) return;
+        final FrameLayout w = welcome;
+        welcome = null;
+        w.setOnClickListener(null);
+        w.setClickable(false);   // the screen takes taps again while the welcome fades
+        // hardware layers for the fade: the head unit's GPU blends two textures instead of redrawing every view
+        root.animate().alpha(1f).setDuration(ms).withLayer();
+        w.animate().alpha(0f).setDuration(ms).withLayer().setListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator a) {
+                if (w.getParent() != null) ((ViewGroup) w.getParent()).removeView(w);
+            }
+        });
     }
 
     private GradientDrawable rounded(int color, float radius) {
@@ -608,15 +693,21 @@ public final class MainActivity extends Activity {
             dot = SECONDARY;
         }
         box(64, 134, 16, 16, dot, 8);
-        text(line, 26, SECONDARY, false, 92, 122, 1000, 40);
-        pill("Setup Log", 1224, 44, 240, 88, SEPARATOR, WHITE, new View.OnClickListener() {
+        text(line, 26, SECONDARY, false, 92, 122, 920, 40);
+        // the header pills, right-aligned to the 64 px margin: Setup Log, Pair New Phone, Exit
+        pill("Setup Log", 1044, 44, 240, 88, SEPARATOR, WHITE, new View.OnClickListener() {
             public void onClick(View v) {
                 openLog();
             }
         });
-        pill("Pair New Phone", 1484, 44, 372, 88, ACCENT, CANVAS, new View.OnClickListener() {
+        pill("Pair New Phone", 1304, 44, 372, 88, ACCENT, CANVAS, new View.OnClickListener() {
             public void onClick(View v) {
                 pairNew();
+            }
+        });
+        pill("Exit", 1696, 44, 160, 88, SEPARATOR, WHITE, new View.OnClickListener() {
+            public void onClick(View v) {
+                finish();
             }
         });
 

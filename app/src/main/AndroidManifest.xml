@@ -7,6 +7,7 @@
     <!-- The Numen screen: pairing, phones, conditioning and the log. It talks to the daemon only through numen.ctl. -->
     <application
         android:label="Numen"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@style/NumenTheme"
         android:hardwareAccelerated="true"
         android:allowBackup="false">

@@ -25,8 +25,12 @@ final class Managers {
 
     private Managers() {}
 
-    /** starts the thread once; a manager that can't be made is logged and stays unknown */
-    static synchronized void start() {
+    /**
+     * Starts the thread and waits up to 3 s for the managers, so the setup report and the first hello see them. A
+     * manager that can't be made is logged and stays unknown.
+     */
+    static void start() {
+        final java.util.concurrent.CountDownLatch made = new java.util.concurrent.CountDownLatch(1);
         Thread t = new Thread("numen-managers") {
             public void run() {
                 try {
@@ -36,14 +40,23 @@ final class Managers {
                     Context ctx = (Context) at.getMethod("getSystemContext").invoke(thread);
                     gear(ctx);
                     battery(ctx);
+                    made.countDown();
                     Looper.loop();
                 } catch (Throwable e) {
                     Log.w("car", "managers not started: " + Log.describe(e));
+                } finally {
+                    made.countDown();
                 }
             }
         };
         t.setDaemon(true);
         t.start();
+        try {
+            made.await(3, java.util.concurrent.TimeUnit.SECONDS);
+            Thread.sleep(1500);   // the first battery info answer, for the setup report
+        } catch (InterruptedException ignored) {
+            // go on
+        }
     }
 
     private static void gear(Context ctx) {

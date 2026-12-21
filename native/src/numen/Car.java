@@ -160,7 +160,8 @@ interface Car {
                     + hevStatus(TOTAL_DTE) + " / " + hevStatus(TRIP_UNIT));
             out.add("car charging FAST / STD / REM_TIME: raw " + hevStatus(FAST_CHARGING) + " / " + hevStatus(STD_CHA)
                     + " / " + hevStatus(CHARGING_REM_TIME));
-            out.add("car packTemp: cluster battery info " + (Managers.hasCluster() ? "listening" : "unavailable"));
+            out.add("car packTemp: cluster battery info " + (Managers.hasCluster() ? "listening, lowest cell "
+                    + Managers.packTempMinC() + " C" : "unavailable"));
             for (String f : new String[]{"body", "occupancy"}) {
                 out.add("car " + f + ": not found (no call known yet)");
             }
