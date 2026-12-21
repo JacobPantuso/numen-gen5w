@@ -837,12 +837,8 @@ public final class MainActivity extends Activity {
             label = c[1].equals("numen") ? "Warming" : "Other source";
             fg = CLIMATE;
             bg = CLIMATE_WASH;
-        } else if (state.equals("requested")) {
-            label = "Starting";
-        } else if (state.equals("waiting")) {
-            label = "Waiting for READY";
-            fg = WARNING;
-            bg = WARNING_WASH;
+        } else if (state.equals("requested") || state.equals("waiting")) {
+            label = "Requested";
         } else if (state.equals("timed_out")) {
             label = "Didn't start";
             fg = CRITICAL;
