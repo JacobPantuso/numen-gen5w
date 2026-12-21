@@ -622,6 +622,10 @@ final class Link {
          */
         private synchronized void status(long now, boolean fin, Snap s) throws IOException {
             Map<String, Object> all = statusValues(s);
+            // every check, sent or not: the phone holds the last value, so it is current as of now
+            for (String g : Hub.FEATURES) {
+                if (all.containsKey(g)) hub.featureSent(g, all.get(g) != null, now);
+            }
             Map<String, Object> changed = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, Object> e : all.entrySet()) {
                 String j = Json.write(e.getValue());

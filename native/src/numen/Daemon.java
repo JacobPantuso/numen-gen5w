@@ -197,11 +197,9 @@ public final class Daemon {
         List<String> arp = Discovery.wlanReport();
         if (arp.isEmpty()) Log.i("setup", "arp wlan0: no complete entries");
         for (String line : arp) Log.i("setup", "arp wlan0 " + line);
-        try {
-            Log.i("setup", "warming " + hub.cond.state());
-        } catch (IOException e) {
-            Log.w("setup", "warming state: " + Log.describe(e));
-        }
+        String warming = hub.condState();   // through the hub, so FEATURES dates the state from here
+        if (warming.startsWith("ERR ")) Log.w("setup", "warming state: " + warming.substring(4));
+        else Log.i("setup", "warming " + warming);
         for (String line : hub.car.probe()) Log.i("setup", line);
         Log.i("setup", "phones stored " + hub.store.phones().size() + " of " + Store.MAX_PHONES);
     }

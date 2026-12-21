@@ -543,6 +543,10 @@ public final class Tests {
         check("first status after subscribe is full: " + Json.write(full), full.containsKey("ready") && full.containsKey("gear")
                 && full.containsKey("soc") && !full.containsKey("rangeKm") && full.containsKey("condition"));
         check("ready true and the unknown values null", Boolean.TRUE.equals(full.get("ready")) && full.get("soc") == null);
+        String sentFeats = hub.featuresJson();
+        check("FEATURES dates the status: soc sent with no value, charging never: " + sentFeats,
+                sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":false\\}.*")
+                && sentFeats.contains("\"charging\":{\"at\":0,\"has\":false}"));
 
         sendS(ses, toHu.out, map("t", "ping"));
         settle();
@@ -1111,6 +1115,34 @@ public final class Tests {
         check("LOG with a count", Ctl.command(hub, "LOG 5").length() >= 0);
         check("LOG 0 is refused", Ctl.command(hub, "LOG 0").equals("ERR bad_request"));
         check("unknown command", Ctl.command(hub, "UNPAIR").equals("ERR unknown_command"));
+        String feats = Ctl.command(hub, "FEATURES");
+        check("FEATURES before any status: " + feats, feats.matches("\\{\"condition\":\\{\"at\":[1-9][0-9]*\\},"
+                + "\"soc\":\\{\"at\":0,\"has\":false\\},\"charging\":\\{\"at\":0,\"has\":false\\},"
+                + "\"body\":\\{\"at\":0,\"has\":false\\}\\}"));
+        hub.featureSent("soc", true, 1234);
+        hub.featureSent("body", false, 99);
+        feats = Ctl.command(hub, "FEATURES");
+        check("FEATURES after status: " + feats, feats.contains("\"soc\":{\"at\":1234,\"has\":true}")
+                && feats.contains("\"body\":{\"at\":99,\"has\":false}") && feats.contains("\"charging\":{\"at\":0,\"has\":false}"));
+        check("FEATURES parses", Json.object(feats).containsKey("condition"));
+        final long[] clock = {1000};
+        FakeCond fc = new FakeCond();
+        Hub timed = new Hub(new Store(newDir()), new FakeCar(), fc, new Hub.Clock() {
+            public long now() {
+                return clock[0];
+            }
+        });
+        timed.condState();
+        fc.state = "STATE active numen 540";
+        clock[0] = 2000;
+        timed.condState();
+        fc.state = "STATE active numen 530";
+        clock[0] = 12000;
+        check("FEATURES: the lease seconds don't count as a change: " + timed.featuresJson(),
+                timed.featuresJson().startsWith("{\"condition\":{\"at\":2000}"));
+        fc.state = "STATE active - -1";
+        clock[0] = 15000;
+        check("FEATURES: a new source does", timed.featuresJson().startsWith("{\"condition\":{\"at\":15000}"));
         check("PAIR_OPEN then CANCEL", Ctl.command(hub, "PAIR_OPEN").startsWith("numen://") && Ctl.command(hub, "PAIR_CANCEL").equals("OK")
                 && hub.pairing() == null);
     }

@@ -33,28 +33,31 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The Numen screen on the head unit: the phones, the conditioning card, pairing (the QR for Numen to scan), and the
+ * The Numen screen on the head unit: the phones, the features card, pairing (the QR for Numen to scan), and the
  * daemon's log. Every position is in design pixels on a 1920 x 720 screen and scaled to the real one. It talks only to
  * numen.ctl. With intent extra preview=<screen> it shows fake data and never touches the socket. Screens: home,
  * home-empty, home-off, remove-confirm, pair, paired, log, error-park, error-full, error-paused.
  */
 public final class MainActivity extends Activity {
     static final int DESIGN_W = 1920, DESIGN_H = 720;
-    static final long PAIR_MS = 120000, PAUSE_MS = 600000, POLL_MS = 2000, PAIR_GRACE_MS = 3000, LEASE_CAP_S = 1800;
+    static final long PAIR_MS = 120000, PAUSE_MS = 600000, POLL_MS = 2000, PAIR_GRACE_MS = 3000;
     static final int ROWS_Y = 244, ROW_H = 104, ROW_GAP = 10;
 
     // Numen's Midnight palette (ui tokens in myIONIQ/Design/Palettes.swift), and the climate / cooling accents
     static final int CANVAS = 0xFF0A0A0F, SURFACE = 0xFF1C1C22, SUNKEN = 0xFF08080C, SEPARATOR = 0xFF2C2C29,
             WHITE = 0xFFFFFFFF, SECONDARY = 0xFF8E8E93, ACCENT = 0xFFE8E4DA, POSITIVE = 0xFF56C07A,
             WARNING = 0xFFE0AA4C, WARNING_WASH = 0xFF3A2D17, CRITICAL = 0xFFE0655A, CRITICAL_WASH = 0xFF3A201E,
-            CLIMATE = 0xFFE08A4C, CLIMATE_WASH = 0xFF2B211A, COOLING = 0xFF7AAEE6, SCRIM = 0xB3000000;
+            CLIMATE = 0xFFE08A4C, CLIMATE_WASH = 0xFF2B211A, POSITIVE_WASH = 0xFF16301F, SCRIM = 0xB3000000;
+    static final int FEAT_X = 1136, FEAT_W = 720, FEAT_ROW_H = 106;
+    /** the status groups under Features after Preconditioning, in the daemon's FEATURES names, and their titles */
+    static final String[] FEAT_GROUPS = {"soc", "charging", "body"};
+    static final String[] FEAT_TITLES = {"Battery Level", "Charging Status", "Doors and Trunk"};
 
     static final int KIND_OTHER = 0, KIND_PARK = 1, KIND_FULL = 2, KIND_PAUSED = 3;
 
     private float scale = 1f;
     private String preview;
     private String screen = "home";
-    private Typeface numbers;
     private FrameLayout root;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -65,7 +68,10 @@ public final class MainActivity extends Activity {
     private boolean listLoaded;
     private String cond = "STATE off - -1";
     private String sig = "";
-    private Integer packTemp;
+    // FEATURES: when the warming state last changed; when each group last went to a phone (0: never) and with a value
+    private long condAt;
+    private final long[] featAt = new long[FEAT_GROUPS.length];
+    private final boolean[] featHas = new boolean[FEAT_GROUPS.length];
 
     // the remove confirmation, the errors, and the pairing in progress
     private Phone pendingRemove;
@@ -141,12 +147,6 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        // Nunito Bold for the numbers (API 19 can't use res/font, so it is an asset; the licence is beside it)
-        try {
-            numbers = Typeface.createFromAsset(getAssets(), "fonts/NunitoBold.ttf");
-        } catch (RuntimeException e) {
-            numbers = Typeface.DEFAULT_BOLD;
-        }
         root = new FrameLayout(this);
         root.setBackgroundColor(CANVAS);
         setContentView(root);
@@ -173,11 +173,23 @@ public final class MainActivity extends Activity {
         phones.add(new Phone("preview-1", "Jacob's iPhone", now, true));
         phones.add(new Phone("preview-2", "Sam's iPhone", now - 2 * 3600000L, false));
         cond = "STATE active numen 540";
-        packTemp = 24;
+        condAt = now - 2000;
+        featAt[0] = now - 60000;
+        featHas[0] = true;
+        featAt[1] = now - 20 * 60000;
+        featHas[1] = true;
+        featAt[2] = now - 30000;
+        featHas[2] = true;
         if (name.equals("home-empty")) {
             phones.clear();
+            cond = "STATE off - -1";
+            condAt = now - 50 * 60000;
+            for (int i = 0; i < featAt.length; i++) featAt[i] = 0;
         } else if (name.equals("home-off")) {
             cond = "STATE off - -1";
+            condAt = now - 50 * 60000;
+            for (int i = 0; i < featAt.length; i++) featAt[i] = now - 4 * 60000L;
+            phones.set(0, new Phone("preview-1", "Jacob's iPhone", now - 4 * 60000L, false));
         } else if (name.equals("remove-confirm")) {
             pendingRemove = phones.get(0);
         } else if (name.equals("pair")) {
@@ -276,6 +288,8 @@ public final class MainActivity extends Activity {
         final List<Phone> got = new ArrayList<Phone>();
         String c = cond;
         boolean open = false;
+        final long[] at = new long[FEAT_GROUPS.length + 1];
+        final boolean[] has = new boolean[FEAT_GROUPS.length];
         try {
             JSONArray arr = new JSONObject(CtlClient.ask("PHONES")).getJSONArray("phones");
             for (int i = 0; i < arr.length(); i++) {
@@ -286,6 +300,21 @@ public final class MainActivity extends Activity {
             open = CtlClient.ask("STATE").contains("pairing=open");
         } catch (Exception e) {
             ok = false;
+        }
+        // on its own: a daemon without FEATURES leaves the times blank (at 0), not the whole screen
+        if (ok) {
+            try {
+                JSONObject feats = new JSONObject(CtlClient.ask("FEATURES"));
+                at[0] = feats.getJSONObject("condition").getLong("at");
+                for (int i = 0; i < FEAT_GROUPS.length; i++) {
+                    JSONObject g = feats.getJSONObject(FEAT_GROUPS[i]);
+                    at[i + 1] = g.getLong("at");
+                    has[i] = g.getBoolean("has");
+                }
+            } catch (Exception e) {
+                java.util.Arrays.fill(at, 0);
+                java.util.Arrays.fill(has, false);
+            }
         }
         final boolean answering = ok, pairing = open;
         final String condNow = c;
@@ -306,6 +335,11 @@ public final class MainActivity extends Activity {
                         if (!still) pendingRemove = null;
                     }
                     cond = condNow;
+                    condAt = at[0];
+                    for (int i = 0; i < FEAT_GROUPS.length; i++) {
+                        featAt[i] = at[i + 1];
+                        featHas[i] = has[i];
+                    }
                     pairingOpen = pairing;
                     if (added != null && screen.equals("pair")) {
                         pairedName = added;
@@ -326,7 +360,8 @@ public final class MainActivity extends Activity {
         StringBuilder s = new StringBuilder(screen).append('|').append(answered).append('|').append(cond).append('|');
         for (Phone p : phones) s.append(p.id).append(p.name).append(p.lastSeen / 60000).append(p.connected).append(';');
         s.append(error).append('|').append(errorKind).append('|').append(qr != null).append('|');
-        s.append(pendingRemove == null ? "" : pendingRemove.id).append('|').append(pairedName);
+        s.append(pendingRemove == null ? "" : pendingRemove.id).append('|').append(pairedName).append('|');
+        for (Feature f : features()) s.append(f.state).append(f.when).append(';');
         if (!s.toString().equals(sig)) {
             sig = s.toString();
             render();
@@ -608,7 +643,7 @@ public final class MainActivity extends Activity {
             });
         }
 
-        renderConditioning();
+        renderFeatures();
     }
 
     private void renderEmptyPhones() {
@@ -623,25 +658,37 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** the conditioning card: a status pill, the minutes left in a rounded numeral, the lease bar, and the source */
-    private void renderConditioning() {
-        text("CONDITIONING", 24, SECONDARY, true, 1136, 196, 500, 36);
-        box(1136, ROWS_Y, 500, 446, SURFACE, 28);
+    /** one row of the features card: its title, a state pill, and when it was last updated */
+    static final class Feature {
+        final String title, state, when;
+        final int fg, bg;
+
+        Feature(String title, String state, int fg, int bg, String when) {
+            this.title = title;
+            this.state = state;
+            this.fg = fg;
+            this.bg = bg;
+            this.when = when;
+        }
+    }
+
+    /**
+     * The features card's rows: Preconditioning from the warming state, then the status groups the daemon sends to
+     * a connected phone (On with a value, No data while the car reads nothing for it, Paused with no phone connected).
+     */
+    private List<Feature> features() {
+        List<Feature> out = new ArrayList<Feature>();
         String[] c = parseCond();
-        String state = c[0];
-        boolean off = state.equals("off");
-        String label;
-        int fg, bg;
+        String state = c[0], label;
+        int fg = SECONDARY, bg = SEPARATOR;
         if (state.equals("active")) {
-            label = "Warming";
+            label = c[1].equals("numen") ? "Warming" : "Other source";
             fg = CLIMATE;
             bg = CLIMATE_WASH;
         } else if (state.equals("requested")) {
             label = "Starting";
-            fg = CLIMATE;
-            bg = CLIMATE_WASH;
         } else if (state.equals("waiting")) {
-            label = "Waiting for the car";
+            label = "Waiting for READY";
             fg = WARNING;
             bg = WARNING_WASH;
         } else if (state.equals("timed_out")) {
@@ -649,34 +696,45 @@ public final class MainActivity extends Activity {
             fg = CRITICAL;
             bg = CRITICAL_WASH;
         } else if (state.equals("ended")) {
-            label = "Car stopped it";
-            fg = CRITICAL;
-            bg = CRITICAL_WASH;
+            label = "Stopped by car";
+        } else if (state.equals("unknown")) {
+            label = "Unknown";
         } else {
             label = "Off";
-            fg = SECONDARY;
-            bg = SEPARATOR;
         }
-        badge(label, 1176, 276, 56 + 14 * label.length(), 56, fg, bg);
-        if (off) {
-            textCenter("Numen or Apple Maps can start it.", 26, SECONDARY, false, 1176, 360, 420, 80);
-        } else {
-            if (c[2] != null) {
-                int nw = 92 * c[2].length() + 8;
-                TextView number = text(c[2], 150, WHITE, false, 1170, 334, nw, 170);
-                number.setTypeface(numbers);
-                text("min left", 30, SECONDARY, false, 1176 + nw, 434, 240, 44);
-                long secs = Long.parseLong(c[3]);
-                int fill = (int) Math.max(10, Math.min(420, 420 * secs / LEASE_CAP_S));
-                box(1176, 544, 420, 10, SEPARATOR, 5);
-                box(1176, 544, fill, 10, CLIMATE, 5);
+        out.add(new Feature("Preconditioning", label, fg, bg, condAt > 0 ? "Updated " + ago(condAt) : "Not known yet"));
+        boolean live = false;
+        for (Phone p : phones) if (p.connected) live = true;
+        for (int i = 0; i < FEAT_GROUPS.length; i++) {
+            long at = featAt[i];
+            if (!live) {
+                out.add(new Feature(FEAT_TITLES[i], "Paused", SECONDARY, SEPARATOR,
+                        at > 0 ? "Last sent " + ago(at) : "Not sent yet"));
+            } else if (at == 0) {
+                out.add(new Feature(FEAT_TITLES[i], "Not sent yet", SECONDARY, SEPARATOR, "Numen hasn't asked for it"));
+            } else if (!featHas[i]) {
+                out.add(new Feature(FEAT_TITLES[i], "No data", SECONDARY, SEPARATOR, "Updated " + ago(at)));
+            } else {
+                out.add(new Feature(FEAT_TITLES[i], "On", POSITIVE, POSITIVE_WASH, "Updated " + ago(at)));
             }
-            text(sourceTitle(c[1]), 26, SECONDARY, false, 1176, 580, 420, 40);
         }
-        if (packTemp != null) {
-            box(1656, ROWS_Y, 200, 446, SURFACE, 28);
-            text("PACK", 22, SECONDARY, true, 1680, 276, 152, 32);
-            text(packTemp + " °C", 44, packTemp < 15 ? COOLING : WHITE, true, 1680, 330, 152, 60);
+        return out;
+    }
+
+    /** the features card: what Numen has turned on and when each was last updated */
+    private void renderFeatures() {
+        text("FEATURES", 24, SECONDARY, true, FEAT_X, 196, 500, 36);
+        box(FEAT_X, ROWS_Y, FEAT_W, 446, SURFACE, 28);
+        List<Feature> rows = features();
+        for (int i = 0; i < rows.size(); i++) {
+            Feature f = rows.get(i);
+            int y = ROWS_Y + 11 + i * FEAT_ROW_H;
+            int pw = 48 + 14 * f.state.length();
+            int tw = FEAT_W - 80 - pw - 24;   // the title and the time stop short of the pill
+            text(f.title, 28, WHITE, true, FEAT_X + 40, y + 16, tw, 40);
+            text(f.when, 22, SECONDARY, false, FEAT_X + 40, y + 58, tw, 32);
+            badge(f.state, FEAT_X + FEAT_W - 40 - pw, y + 27, pw, 52, f.fg, f.bg);
+            if (i < rows.size() - 1) box(FEAT_X + 40, y + FEAT_ROW_H - 1, FEAT_W - 80, 1, SEPARATOR, 0);
         }
     }
 
@@ -875,8 +933,9 @@ public final class MainActivity extends Activity {
 
     // ---- text ----------------------------------------------------------------------------------------------------
 
-    /** the conditioning line: state, source, minutes left (null when not known), seconds left */
+    /** the conditioning line: state (unknown on an error), source, minutes left (null when not known), seconds left */
     private String[] parseCond() {
+        if (cond.startsWith("ERR")) return new String[]{"unknown", "-", null, "0"};
         String[] f = cond.split(" ");
         String state = f.length == 4 ? f[1] : "off";
         String source = f.length == 4 ? f[2] : "-";
@@ -891,13 +950,6 @@ public final class MainActivity extends Activity {
             }
         }
         return new String[]{state, source, left, secs};
-    }
-
-    private static String sourceTitle(String source) {
-        if (source.equals("carplay")) return "From Apple Maps";
-        if (source.equals("aa")) return "From Android Auto";
-        if (source.equals("numen")) return "From Numen";
-        return "";
     }
 
     private long pairLeft() {

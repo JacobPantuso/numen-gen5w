@@ -32,6 +32,14 @@ final class Hub {
     private final Map<String, List<Long>> conditionTimes = new HashMap<String, List<Long>>();
     static final int RATE_MAX = 6;
     static final long RATE_MS = 60000;
+    /** the status groups the Numen screen lists under Features, besides conditioning */
+    static final String[] FEATURES = {"soc", "charging", "body"};
+    // for FEATURES: when each group last went to a phone and whether the car had a value; when the warming state
+    // last changed. Their own lock: Link.Session.status holds the session's lock when it reports here.
+    private final Object featureLock = new Object();
+    private final Map<String, long[]> featureSent = new HashMap<String, long[]>();
+    private String condSeen;
+    private long condAt;
 
     /** an open pairing: the id (8 bytes, in the QR), the secret s (in the QR) and when the QR stops being valid */
     static final class Pairing {
@@ -223,11 +231,51 @@ final class Hub {
 
     /** the warming STATE line, or an error text (for STATE and the Numen screen) */
     String condState() {
+        String st;
         try {
-            return cond.state();
+            st = cond.state();
         } catch (IOException e) {
             return "ERR " + Log.describe(e);
         }
+        // the state and the source only: the lease seconds at the end change every second
+        String[] f = st.split(" ");
+        String key = f.length >= 3 ? f[1] + " " + f[2] : st;
+        synchronized (featureLock) {
+            if (!key.equals(condSeen)) {
+                condSeen = key;
+                condAt = clock.now();
+            }
+        }
+        return st;
+    }
+
+    /**
+     * A connected, subscribed phone's status check read the group (Link.Session.status, every check, sent or not:
+     * the phone holds the last value sent, so it is current as of now). has is false when the car read nothing.
+     */
+    void featureSent(String group, boolean has, long now) {
+        synchronized (featureLock) {
+            featureSent.put(group, new long[]{now, has ? 1 : 0});
+        }
+    }
+
+    /**
+     * FEATURES: {"condition":{"at":ms},"soc":{"at":ms,"has":true},...}: when the warming state (and its source) last
+     * changed, as far as the daemon has looked (at boot, on each phone check and on each FEATURES), and when each group
+     * was last current on a phone (at 0 and has false for one never subscribed). The phones' connected state is PHONES.
+     */
+    String featuresJson() {
+        condState();
+        StringBuilder sb = new StringBuilder("{");
+        synchronized (featureLock) {
+            sb.append("\"condition\":{\"at\":").append(condAt).append('}');
+            for (String g : FEATURES) {
+                long[] v = featureSent.get(g);
+                sb.append(",\"").append(g).append("\":{\"at\":").append(v == null ? 0 : v[0])
+                        .append(",\"has\":").append(v != null && v[1] == 1).append('}');
+            }
+        }
+        return sb.append('}').toString();
     }
 
     /**
