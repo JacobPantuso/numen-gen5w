@@ -86,6 +86,9 @@ final class CtlSocket {
             OutputStream o = c.getOutputStream();
             o.write((reply + "\n").getBytes("UTF-8"));
             o.flush();
+            // the end of the reply: on the car (KitKat) close() alone doesn't reach the screen as the end of the
+            // stream, so it waited out its 5 s timeout and took the reply for a failure
+            c.shutdownOutput();
         } catch (Throwable t) {
             Log.w("ctl", "control socket: " + Log.describe(t));
         } finally {
