@@ -163,8 +163,30 @@ final class Hub {
     }
 
     /** the name of the car in hello and the QR */
+    /**
+     * The car's name from the firmware's model code (ro.build.product, e.g. CEEV.CAN.0000.V014.010.250818: CEEV is the
+     * IONIQ 6). Only codes known for sure are named; any other is "Your car".
+     */
     static String carName() {
-        return "IONIQ 6";
+        return carName(firmwareField(0));
+    }
+
+    static String carName(String model) {
+        if (model.equals("CEEV")) return "IONIQ 6";
+        if (model.equals("NEEV")) return "IONIQ 5";
+        if (model.equals("CVEV")) return "EV6";
+        if (model.equals("JWEV")) return "GV60";
+        return "Your car";
+    }
+
+    /** a dot-separated field of ro.build.product (0 the model code, 5 the firmware date), "" when it isn't there */
+    static String firmwareField(int i) {
+        return firmwareField(Daemon.prop("ro.build.product"), i);
+    }
+
+    static String firmwareField(String product, int i) {
+        String[] f = product == null ? new String[0] : product.trim().split("\\.");
+        return i < f.length && f[i].matches("[A-Za-z0-9_]{1,16}") ? f[i] : "";
     }
 
     /** the first six characters of a phone id: what the log shows of it */

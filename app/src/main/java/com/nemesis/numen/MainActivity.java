@@ -78,6 +78,8 @@ public final class MainActivity extends Activity {
     /** true after the first phone list from the daemon: until then nothing counts as a new phone */
     private boolean listLoaded;
     private String cond = "STATE off - -1";
+    /** the car's name from the daemon (CAR); "IONIQ 6" in the previews */
+    private String carName = "Your car";
     private String sig = "";
     // FEATURES: when the warming state last changed; when each group last went to a phone (0: never) and with a value
     private long condAt;
@@ -170,6 +172,7 @@ public final class MainActivity extends Activity {
         setContentView(top);
         preview = getIntent().getStringExtra("preview");
         if (preview != null) {
+            carName = "IONIQ 6";
             usePreview(preview);
         } else {
             ui.post(poll);
@@ -243,7 +246,7 @@ public final class MainActivity extends Activity {
     private String fakeLog() {
         StringBuilder sb = new StringBuilder();
         String[] lines = {
-                "12:00:01.102 I setup: package 1.0.0, model CEEV, can 250818, car IONIQ 6",
+                "12:00:01.102 I setup: package 1.8.0, model CEEV, can 250818, car IONIQ 6",
                 "12:00:01.105 I setup: uid 1000",
                 "12:00:01.210 I setup: wlan0 present",
                 "12:00:01.214 I setup: arp wlan0 192.168.43.7 flags 0x2",
@@ -311,6 +314,7 @@ public final class MainActivity extends Activity {
         boolean open = false;
         final long[] at = new long[FEAT_GROUPS.length + 1];
         final String[] walk = {null};
+        final String[] gotCar = {null};
         final boolean[] has = new boolean[FEAT_GROUPS.length];
         try {
             JSONArray arr = new JSONObject(CtlClient.ask("PHONES")).getJSONArray("phones");
@@ -319,6 +323,10 @@ public final class MainActivity extends Activity {
                 got.add(new Phone(p.getString("id"), p.getString("name"), p.getLong("lastSeen"), p.getBoolean("connected")));
             }
             c = CtlClient.ask("COND");
+            if (carName.equals("Your car")) {
+                String car = CtlClient.ask("CAR");
+                if (car.startsWith("CAR ")) gotCar[0] = car.substring(4).trim();
+            }
             open = CtlClient.ask("STATE").contains("pairing=open");
         } catch (Exception e) {
             ok = false;
@@ -369,6 +377,7 @@ public final class MainActivity extends Activity {
                         featHas[i] = has[i];
                     }
                     if (walk[0] != null) parseWalk(walk[0]);
+                    if (gotCar[0] != null && !gotCar[0].isEmpty()) carName = gotCar[0];
                     pairingOpen = pairing;
                     if (added != null && screen.equals("pair")) {
                         pairedName = added;
@@ -696,13 +705,13 @@ public final class MainActivity extends Activity {
         String line;
         int dot;
         if (!answered) {
-            line = "IONIQ 6 · Numen isn't answering";
+            line = carName + " · Numen isn't answering";
             dot = SECONDARY;
         } else if (on != null) {
-            line = "IONIQ 6 · " + on.name + " connected";
+            line = carName + " · " + on.name + " connected";
             dot = POSITIVE;
         } else {
-            line = "IONIQ 6 · No phone connected";
+            line = carName + " · No phone connected";
             dot = SECONDARY;
         }
         box(64, 134, 16, 16, dot, 8);

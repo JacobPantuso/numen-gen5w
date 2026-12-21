@@ -5,7 +5,7 @@ import java.io.IOException;
 /**
  * The control commands the Numen screen sends on numen.ctl (one line each; the reply is text up to the end of the
  * connection, one line for all but LOG). The socket itself is CtlSocket.
- *   PAIR_OPEN, PAIR_CANCEL, PHONES, REMOVE <id>, STATE, COND, FEATURES, WALKAWAY [on|off|line <dBm>], LOG [n]
+ *   PAIR_OPEN, PAIR_CANCEL, PHONES, REMOVE <id>, STATE, COND, FEATURES, WALKAWAY [on|off|line <dBm>], CAR, LOG [n]
  */
 final class Ctl {
     static final int LOG_DEFAULT = 200, LOG_MAX = 500;
@@ -27,6 +27,7 @@ final class Ctl {
                         + " ready=" + hub.car.ready() + " paused=" + (hub.paused() ? 1 : 0) + " " + hub.counts();
             }
             if (f[0].equals("COND") && f.length == 1) return hub.condState();
+            if (f[0].equals("CAR") && f.length == 1) return "CAR " + Hub.carName();
             if (f[0].equals("FEATURES") && f.length == 1) return hub.featuresJson();
             if (f[0].equals("WALKAWAY") && f.length == 1) return hub.walkAway.status();
             if (f[0].equals("WALKAWAY") && f.length == 2 && (f[1].equals("on") || f[1].equals("off"))) {

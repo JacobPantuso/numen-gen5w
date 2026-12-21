@@ -7,6 +7,12 @@ mkdir -p /data/nemesis/numen
 chmod 700 /data/nemesis/numen
 CLASSPATH=$D/bin/numen.jar
 export CLASSPATH
+# the package version for hello and the setup log, from NEMESIS.data (shell builtins only)
+NUMEN_VERSION=
+while IFS== read -r k v; do
+  [ "$k" = package-version ] && NUMEN_VERSION=$v
+done < $D/NEMESIS.data
+export NUMEN_VERSION
 # walk-away lock reads each phone's Wi-Fi signal with this (native/rssi)
 chmod 755 $D/bin/numen-rssi
 NUMEN_RSSI=$D/bin/numen-rssi

@@ -42,8 +42,10 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.0.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.8.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
    `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
+   `pkg` is the package version, `model` and `can` the model code and firmware date from the unit's firmware name, `name`
+   the car's name from that model code (`"Your car"` for a code the package doesn't know).
 2. Phone → head unit, `auth`:
    `{"t":"auth","np":"<b64 16 bytes>","phone":"<b64 phoneId>","name":"Jacob's iPhone","mac":"<b64 HMAC(K, "numen-auth-p" ‖ nc ‖ np)>"}`
    Which key `K` the phone uses, in this order:

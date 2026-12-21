@@ -421,7 +421,7 @@ public final class Tests {
         byte[] s = Base64.decode(q.get("s"));
         byte[] pid = Base64.decode(q.get("p"));
         check("QR carries the car id, an 8-byte pairId, a 32-byte s, the name", Arrays.equals(Base64.decode(q.get("car")),
-                hub.store.carId()) && pid.length == 8 && s.length == 32 && q.get("name").equals("IONIQ%206"));
+                hub.store.carId()) && pid.length == 8 && s.length == 32 && q.get("name").equals(Hub.carName().replace(" ", "%20")));
 
         Pipe toPhone = new Pipe(), toHu = new Pipe();
         Throwable[] ended = new Throwable[1];
@@ -441,7 +441,7 @@ public final class Tests {
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(s, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
         Map<String, Object> paired = Json.object(ses.open(Wire.read(toPhone.in)));
         check("first session frame is paired, with the car's name", "paired".equals(paired.get("t"))
-                && "IONIQ 6".equals(paired.get("name")));
+                && Hub.carName().equals(paired.get("name")));
         byte[] L = Crypto.linkKey(s, nc, np, hub.store.carId(), phoneId);
         Store.Phone stored = hub.store.phone(b64(phoneId));
         check("stored: name and L = HKDF over s, nc, np and the two ids", stored != null && stored.name.equals("Test iPhone")
@@ -1140,6 +1140,10 @@ public final class Tests {
                 && Managers.open(-1) == null && Managers.open(3) == null);
         check("body: none before the BCM is listened to", Managers.body() == null);
         walkAway();
+        check("car name: IONIQ 6 from the firmware", Hub.carName(Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 0)).equals("IONIQ 6")
+                && Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 5).equals("250818"));
+        check("car name: unknown model", Hub.carName(Hub.firmwareField("OSPE.USA.0000.V016.010.260903", 0)).equals("Your car")
+                && Hub.firmwareField("", 0).equals("") && Hub.firmwareField(null, 5).equals(""));
         check("energy: Jacob's car", Json.write(Car.Reflect.energy(395928, 1, 18694, 38700))
                 .equals("{\"odometerKm\":39592.8,\"packEnergyWh\":37388,\"capacityWh\":77400}"));
         check("energy: miles car converts", Double.valueOf(16.09).equals(Car.Reflect.energy(100, 2, -1, -1).get("odometerKm")));

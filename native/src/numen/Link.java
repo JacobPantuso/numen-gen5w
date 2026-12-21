@@ -18,7 +18,13 @@ import java.util.concurrent.TimeUnit;
  */
 final class Link {
     static final int VERSION = 1;
-    static final String PKG = "1.0.0", MODEL = "CEEV", CAN = "250818";
+    /** the package version (svc/numen.sh exports it from NEMESIS.data), and the unit's model and firmware date */
+    static final String PKG = env("NUMEN_VERSION", "unknown"), MODEL = Hub.firmwareField(0), CAN = Hub.firmwareField(5);
+
+    static String env(String name, String fallback) {
+        String v = System.getenv(name);
+        return v == null || v.trim().isEmpty() ? fallback : v.trim();
+    }
     /** the phone is dropped after this long without a frame from it (its pings come every 5 s) */
     static final long SILENCE_MS = 15000, HEARTBEAT_MS = 4000, SESSION_MS = 20000, HANDSHAKE_MS = 10000;
     static final long CHECK_MS = 250, POLL_MS = 1000, STATE_MS = 2000, STATUS_MS = 1000, CHARGE_RESEND_MS = 5000;
