@@ -91,6 +91,7 @@ Head unit → phone:
   - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool,"windows":[fl,fr,rl,rr],"sunroof":bool}`
     (each entry true open, false closed, null unknown; `windows` and `sunroof` were added in numen.link 1.5.0, so an
     older head unit leaves them out)
+    A door, lock or window change is sent at once, not held to `minIntervalMs` (numen.link 1.5.1 and later).
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`

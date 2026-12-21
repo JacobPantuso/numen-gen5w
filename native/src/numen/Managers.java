@@ -32,6 +32,18 @@ final class Managers {
     private static final int[] windows = {-1, -1, -1, -1};
     private static volatile int lock = -1;
     private static volatile Object bcm;
+    /** told on every door, lock or window change (Hub.bodyChanged), so the phones hear it at once */
+    static volatile Runnable onBody;
+
+    private static void bodyChanged() {
+        Runnable r = onBody;
+        if (r == null) return;
+        try {
+            r.run();
+        } catch (Throwable e) {
+            Log.w("car", "body change not passed on: " + Log.describe(e));
+        }
+    }
 
     private Managers() {}
 
@@ -131,12 +143,14 @@ final class Managers {
                         synchronized (doors) {
                             doors[door] = state == 0 || state == 1 ? state : -1;
                         }
+                        bodyChanged();
                     }
                 }
 
                 @Override
                 public void onDoorLockStateChanged(int state) {
                     lock = state == 0 || state == 1 ? state : -1;
+                    bodyChanged();
                 }
             });
             k.getMethod("addWindowListener", com.hkmc.bcm.BCMWindowListener.class).invoke(m, new com.hkmc.bcm.BCMWindowListener() {
@@ -146,6 +160,7 @@ final class Managers {
                         int[] v = {drv, ast, rl, rr};
                         for (int i = 0; i < 4; i++) windows[i] = v[i] == 0 || v[i] == 1 ? v[i] : -1;
                     }
+                    bodyChanged();
                 }
             });
             bcm = m;

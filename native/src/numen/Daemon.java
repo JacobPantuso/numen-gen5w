@@ -51,6 +51,11 @@ public final class Daemon {
                 return System.currentTimeMillis();
             }
         });
+        Managers.onBody = new Runnable() {
+            public void run() {
+                hub.bodyChanged();
+            }
+        };
         Log.i("daemon", "started");
         setup(hub);
         try {

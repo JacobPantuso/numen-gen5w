@@ -248,6 +248,8 @@ final class Link {
     }
 
     private static final Object CLOSED = new Object();
+    /** in a session's inbox: the car reported a door, lock or window change (Hub.bodyChanged), sent at once */
+    static final Object BODY = new Object();
 
     /**
      * The session after auth_ok: a reader thread turns frames into messages, a car thread keeps the values the status
@@ -405,6 +407,12 @@ final class Link {
                 Object o = poll();
                 long now = hub.clock.now();
                 if (o == CLOSED) return;
+                if (o == BODY) {
+                    // fresh values now, not at the car thread's next read; sent past the interval
+                    Snap was = snap;
+                    snap = new Snap(was.ready, was.setting, was.indicator, was.gear, was.cond, hub.car.values());
+                    status(now, false, snap, true);
+                }
                 if (o instanceof Msg && !message((Msg) o, now)) return;
                 if (finishing) return;
                 if (now - lastHeard >= SILENCE_MS) {
@@ -425,7 +433,7 @@ final class Link {
                     return;
                 }
                 tickCharge(now);
-                status(now, false, s);   // ready and gear always; the other groups once subscribed
+                status(now, false, s, false);   // ready and gear always; the other groups once subscribed
                 if (now - summaryAt >= MINUTE_MS) {
                     if (subscribed) Log.i("link", "status: " + statusCount + " frames in the last minute, ready "
                             + (s.ready == -1 ? "unknown" : s.ready == 1 ? "yes" : "no") + ", gear " + s.gear);
@@ -461,7 +469,7 @@ final class Link {
                 Object mi = o.get("minIntervalMs");
                 if (mi instanceof Number) minInterval = Math.max(200, Math.min(60000, ((Number) mi).longValue()));
                 Log.i("link", "subscribed: " + fields.length + " groups, every " + minInterval + " ms");
-                status(now, false, snap);
+                status(now, false, snap, false);
             } else if ("condition".equals(t) || "condition_stop".equals(t)) {
                 String id = o.get("id") instanceof String ? (String) o.get("id") : null;
                 if (!hub.allowCondition(phone.id, now)) {
@@ -622,7 +630,7 @@ final class Link {
          * The keys changed since the last status (after a subscription every key is sent). fin sends every key and
          * ignores the interval, as the final status before a shutdown.
          */
-        private synchronized void status(long now, boolean fin, Snap s) throws IOException {
+        private synchronized void status(long now, boolean fin, Snap s, boolean urgent) throws IOException {
             Map<String, Object> all = statusValues(s);
             // every check, sent or not: the phone holds the last value, so it is current as of now
             for (String g : Hub.FEATURES) {
@@ -633,7 +641,7 @@ final class Link {
                 String j = Json.write(e.getValue());
                 if (fin || !j.equals(last.get(e.getKey()))) changed.put(e.getKey(), e.getValue());
             }
-            if (changed.isEmpty() || (!fin && now - lastStatusAt < minInterval)) return;
+            if (changed.isEmpty() || (!fin && !urgent && now - lastStatusAt < minInterval)) return;
             for (Map.Entry<String, Object> e : changed.entrySet()) last.put(e.getKey(), Json.write(e.getValue()));
             Map<String, Object> msg = new LinkedHashMap<String, Object>();
             msg.put("t", "status");
@@ -643,12 +651,17 @@ final class Link {
             send(msg, now);
         }
 
+        /** the car reported a door, lock or window change: handled on the session's thread, at once */
+        void bodyChanged() {
+            if (running) inbox.add(BODY);
+        }
+
         /** the head unit's shutdown: the final full status, then the shutdown with its reason (once) */
         synchronized void endWith(String reason) {
             if (finishing) return;
             finishing = true;
             try {
-                status(hub.clock.now(), true, snap);
+                status(hub.clock.now(), true, snap, false);
                 send(obj("t", "shutdown", "reason", reason), hub.clock.now());
                 Log.i("link", "shutdown " + reason + " sent to " + phone.name);
             } catch (IOException e) {

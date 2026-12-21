@@ -185,6 +185,15 @@ final class Hub {
         sessions.remove(s);
     }
 
+    /** the car reported a door, lock or window change (Managers): every open session sends it at once */
+    void bodyChanged() {
+        List<Link.Session> open;
+        synchronized (this) {
+            open = new ArrayList<Link.Session>(sessions);
+        }
+        for (Link.Session s : open) s.bodyChanged();
+    }
+
     /** head unit shutdown: every open session gets its final status and the shutdown with the reason */
     void shutdown(String reason) {
         List<Link.Session> open;

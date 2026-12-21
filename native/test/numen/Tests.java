@@ -75,7 +75,8 @@ public final class Tests {
         public String gear() { return gear; }
         public int parked() { return gear == null ? -1 : "P".equals(gear) ? 1 : 0; }
         public List<String> caps() { return new ArrayList<String>(); }
-        public Map<String, Object> values() { return new java.util.LinkedHashMap<String, Object>(); }
+        final Map<String, Object> vals = new java.util.LinkedHashMap<String, Object>();
+        public Map<String, Object> values() { return new java.util.LinkedHashMap<String, Object>(vals); }
         public List<String> probe() { return new ArrayList<String>(); }
     }
 
@@ -547,9 +548,14 @@ public final class Tests {
         check("first status after subscribe is full: " + Json.write(full), full.containsKey("ready") && full.containsKey("gear")
                 && full.containsKey("soc") && !full.containsKey("rangeKm") && full.containsKey("condition"));
         check("ready true and the unknown values null", Boolean.TRUE.equals(full.get("ready")) && full.get("soc") == null);
+        car.vals.put("soc", Double.valueOf(41.5));
+        hub.bodyChanged();
+        Map<String, Object> pushed = readUntil(ses, toPhone, "status", null, null);
+        check("a car event is sent at once, inside the interval: " + Json.write(pushed),
+                Double.valueOf(41.5).equals(pushed.get("soc")));
         String sentFeats = hub.featuresJson();
-        check("FEATURES dates the status: soc sent with no value, charging never: " + sentFeats,
-                sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":false\\}.*")
+        check("FEATURES dates the status: soc sent with its value, charging never: " + sentFeats,
+                sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":true\\}.*")
                 && sentFeats.contains("\"charging\":{\"at\":0,\"has\":false}"));
 
         sendS(ses, toHu.out, map("t", "ping"));
