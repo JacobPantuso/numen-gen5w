@@ -612,7 +612,7 @@ final class Link {
                     v.put("packTempMaxC", s.values.get("packTempMaxC"));
                 } else if (f.equals("range")) v.put("rangeKm", s.values.get("rangeKm"));
                 else if (f.equals("charging")) v.put("charging", s.values.get("charging"));
-                else if (f.equals("body")) v.put("body", null);
+                else if (f.equals("body")) v.put("body", s.values.get("body"));
                 else if (f.equals("occupancy")) v.put("occupancy", null);
             }
             return v;

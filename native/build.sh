@@ -8,7 +8,7 @@ D8=${D8:-$HOME/Library/Android/sdk/build-tools/36.0.0/d8}
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/stubs"
-javac --release 7 -Xlint:-options -nowarn -cp "$ANDROID_JAR" -d "$W/stubs" "$D"/native/stubs/com/hkmc/cluster/*.java
+javac --release 7 -Xlint:-options -nowarn -cp "$ANDROID_JAR" -d "$W/stubs" "$D"/native/stubs/com/hkmc/*/*.java
 javac --release 7 -Xlint:-options -nowarn -cp "$ANDROID_JAR:$W/stubs" -d "$W" "$D"/native/src/numen/*.java
 "$D8" --release --min-api 19 --lib "$ANDROID_JAR" --classpath "$W/stubs" --output "$W/numen.jar" "$W"/numen/*.class
 cp "$W/numen.jar" "$D/bin/numen.jar"

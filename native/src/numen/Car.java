@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * What this car reads: ready, the owner's conditioning setting, the conditioning indicator, Park, and the status groups
- * soc, range, charging and packTemp. Doors and occupancy have no known call yet: null, and out of caps.
+ * soc, range, charging, packTemp and body. Occupancy has no known call yet: null, and out of caps.
  */
 interface Car {
     /** 1 READY, 0 not, -1 unreadable */
@@ -30,7 +30,7 @@ interface Car {
     /** the status groups this car can read now, for hello's caps (condition is the link's) */
     List<String> caps();
 
-    /** the status values by protocol key (soc, rangeKm, packTempMinC, packTempMaxC, charging), null where unread */
+    /** the status values by protocol key (soc, rangeKm, packTempMinC, packTempMaxC, charging, body), null where unread */
     Map<String, Object> values();
 
     /** the setup report: one line per car read, with its raw value or the exception, and "not found" for the unknown ones */
@@ -87,6 +87,7 @@ interface Car {
                 c.add("charging");
             }
             if (Managers.hasCluster()) c.add("packTemp");
+            if (Managers.hasBody()) c.add("body");
             return c;
         }
 
@@ -98,6 +99,7 @@ interface Car {
             v.put("packTempMaxC", null);   // the car's battery info carries the lowest cell only
             v.put("charging", charging(hevStatus(FAST_CHARGING), hevStatus(STD_CHA), hevStatus(CHARGING_REM_TIME),
                     hevStatus(TARGET_SOC_SLOW), hevStatus(TARGET_SOC_QUICK)));
+            v.put("body", Managers.body());
             return v;
         }
 
@@ -162,9 +164,8 @@ interface Car {
                     + " / " + hevStatus(CHARGING_REM_TIME));
             out.add("car packTemp: cluster battery info " + (Managers.hasCluster() ? "listening, lowest cell "
                     + Managers.packTempMinC() + " C" : "unavailable"));
-            for (String f : new String[]{"body", "occupancy"}) {
-                out.add("car " + f + ": not found (no call known yet)");
-            }
+            out.add("car body: " + (Managers.hasBody() ? Json.write(Managers.body()) : "unavailable"));
+            out.add("car occupancy: not found (no call known yet)");
             return out;
         }
 

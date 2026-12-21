@@ -12,7 +12,11 @@ import java.lang.reflect.Method;
  * (com.hkmc.cluster.NavigationCluster.requestBatteryInfoReq -> NavigationClusterListener.onHandleBatteryInfoResp, asked
  * every 10 s). The Context is the system one from ActivityThread.systemMain(), as a root app_process can make it.
  * Battery info, as read on this unit: [0] the battery level in 0.5 % steps, [1] the pack's lowest cell temperature in
- * whole degrees C (one signed byte), [6] the range. Read-only: nothing here writes to the car.
+ * whole degrees C (one signed byte), [6] the range. Doors, lock and windows from com.hkmc.bcm.BCMManager's
+ * BCMDoorListener and BCMWindowListener, which send the whole state when added and then each change. Their values are
+ * the framework's BCMConstants: DoorLocationType 1 front left .. 4 rear right, 5 trunk, 6 hood; DoorOpenedState 0 closed,
+ * 1 open; DoorUnlockState 0 locked, 1 unlocked; WindowOpenStatus 0 closed, 1 open (driver, passenger, rear left, rear
+ * right). Read-only: nothing here writes to the car.
  */
 final class Managers {
     static final long ASK_MS = 10000, FRESH_MS = 60000;
@@ -21,7 +25,13 @@ final class Managers {
     private static volatile Method gearP, gearN;
     private static volatile int[] battery;
     private static volatile long batteryAt;
-    private static volatile boolean cluster;
+    private static volatile boolean cluster, body;
+    /** BCM door states by DoorLocationType (index 1..6), -1 unknown */
+    private static final int[] doors = {-1, -1, -1, -1, -1, -1, -1};
+    /** BCM window open states: driver, passenger, rear left, rear right; -1 unknown */
+    private static final int[] windows = {-1, -1, -1, -1};
+    private static volatile int lock = -1;
+    private static volatile Object bcm;
 
     private Managers() {}
 
@@ -40,6 +50,7 @@ final class Managers {
                     Context ctx = (Context) at.getMethod("getSystemContext").invoke(thread);
                     gear(ctx);
                     battery(ctx);
+                    body(ctx);
                     made.countDown();
                     Looper.loop();
                 } catch (Throwable e) {
@@ -106,6 +117,85 @@ final class Managers {
             cluster = true;
         } catch (Throwable e) {
             Log.w("car", "cluster battery info unavailable: " + Log.describe(e));
+        }
+    }
+
+    private static void body(Context ctx) {
+        try {
+            Class<?> k = Class.forName("com.hkmc.bcm.BCMManager");
+            Object m = k.getConstructor(Context.class).newInstance(ctx);
+            k.getMethod("addDoorListener", com.hkmc.bcm.BCMDoorListener.class).invoke(m, new com.hkmc.bcm.BCMDoorListener() {
+                @Override
+                public void onDoorStateChanged(int door, int state) {
+                    if (door >= 1 && door <= 6) {
+                        synchronized (doors) {
+                            doors[door] = state == 0 || state == 1 ? state : -1;
+                        }
+                    }
+                }
+
+                @Override
+                public void onDoorLockStateChanged(int state) {
+                    lock = state == 0 || state == 1 ? state : -1;
+                }
+            });
+            k.getMethod("addWindowListener", com.hkmc.bcm.BCMWindowListener.class).invoke(m, new com.hkmc.bcm.BCMWindowListener() {
+                @Override
+                public void onWindowOpenStateChanged(int drv, int ast, int rl, int rr) {
+                    synchronized (windows) {
+                        int[] v = {drv, ast, rl, rr};
+                        for (int i = 0; i < 4; i++) windows[i] = v[i] == 0 || v[i] == 1 ? v[i] : -1;
+                    }
+                }
+            });
+            bcm = m;
+            body = true;
+        } catch (Throwable e) {
+            Log.w("car", "doors and windows unavailable: " + Log.describe(e));
+        }
+    }
+
+    static boolean hasBody() {
+        return body;
+    }
+
+    /**
+     * body as the protocol has it: doors [fl, fr, rl, rr], trunk, hood, locked, and windows [fl, fr, rl, rr] and
+     * sunroof (true open). The driver's window is the front left (a left-hand-drive car). null when unread.
+     */
+    static java.util.Map<String, Object> body() {
+        if (!body) return null;
+        java.util.Map<String, Object> b = new java.util.LinkedHashMap<String, Object>();
+        int[] d, w;
+        synchronized (doors) {
+            d = doors.clone();
+        }
+        synchronized (windows) {
+            w = windows.clone();
+        }
+        b.put("doors", java.util.Arrays.<Object>asList(open(d[1]), open(d[2]), open(d[3]), open(d[4])));
+        b.put("trunk", open(d[5]));
+        b.put("hood", open(d[6]));
+        b.put("locked", lock == -1 ? null : Boolean.valueOf(lock == 0));
+        b.put("windows", java.util.Arrays.<Object>asList(open(w[0]), open(w[1]), open(w[2]), open(w[3])));
+        b.put("sunroof", sunroof());
+        return b;
+    }
+
+    /** 1 open, 0 closed, else null */
+    static Boolean open(int v) {
+        return v == 1 ? Boolean.TRUE : v == 0 ? Boolean.FALSE : null;
+    }
+
+    /** BCMManager.getSunRoofOpnSta (SunroofOpenstatus 0 closed, 1 open; 2 no sunroof, 3 error: null) */
+    private static Boolean sunroof() {
+        Object m = bcm;
+        if (m == null) return null;
+        try {
+            Object v = m.getClass().getMethod("getSunRoofOpnSta").invoke(m);
+            return v instanceof Number ? open(((Number) v).intValue()) : null;
+        } catch (Throwable e) {
+            return null;
         }
     }
 

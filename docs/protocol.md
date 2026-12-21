@@ -88,7 +88,9 @@ Head unit → phone:
   - `soc` number %, `rangeKm` number, `packTempMinC` / `packTempMaxC` number (Gen5W: the lowest cell only, max null)
   - `charging`: `{"plugged":bool,"plug":"ac"|"dc"|null,"active":bool,"powerKw":number,"minToFull":int,"limitAc":int,"limitDc":int}`
     (Gen5W: `plugged` and `plug` only while charging, null otherwise; `powerKw` null)
-  - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool}`
+  - `body`: `{"doors":[fl,fr,rl,rr],"trunk":bool,"hood":bool,"locked":bool,"windows":[fl,fr,rl,rr],"sunroof":bool}`
+    (each entry true open, false closed, null unknown; `windows` and `sunroof` were added in numen.link 1.5.0, so an
+    older head unit leaves them out)
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`

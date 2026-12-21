@@ -1130,6 +1130,13 @@ public final class Tests {
         check("pack temp: sign-extended -5", Integer.valueOf(-5).equals(Managers.decodeTemp(-5)));
         check("pack temp: 120 isn't a reading", Managers.decodeTemp(120) == null);
         check("pack temp: none before an answer", Managers.packTempMinC() == null);
+        check("body: open / closed / unknown", Boolean.TRUE.equals(Managers.open(1)) && Boolean.FALSE.equals(Managers.open(0))
+                && Managers.open(-1) == null && Managers.open(3) == null);
+        check("body: none before the BCM is listened to", Managers.body() == null);
+        java.util.Map<String, Object> b = new java.util.LinkedHashMap<String, Object>();
+        b.put("doors", Arrays.<Object>asList(Boolean.FALSE, Boolean.TRUE, null, Boolean.FALSE));
+        b.put("locked", Boolean.FALSE);
+        check("body JSON: " + Json.write(b), Json.write(b).equals("{\"doors\":[false,true,null,false],\"locked\":false}"));
     }
 
     static void control() throws Exception {
