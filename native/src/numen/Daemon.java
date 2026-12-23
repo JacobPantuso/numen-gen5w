@@ -187,6 +187,13 @@ public final class Daemon {
             }
         }
 
+        /** the ways this address has failed since it last connected: each is logged once, not every 3 s */
+        private final Set<String> failures = new TreeSet<String>();
+
+        private void failed(String why) {
+            if (failures.add(why)) Log.i("link", "connect " + ip + ": " + why + " (trying again every 3 s)");
+        }
+
         private void connectOnce() {
             Socket s = new Socket();
             current = s;
@@ -194,17 +201,18 @@ public final class Daemon {
                 try {
                     s.connect(new InetSocketAddress(ip, PORT), (int) CONNECT_MS);
                 } catch (ConnectException e) {
-                    Log.i("link", "connect " + ip + ": refused");
+                    failed("refused");
                     return;
                 } catch (SocketTimeoutException e) {
-                    Log.i("link", "connect " + ip + ": timeout");
+                    failed("timeout");
                     return;
                 } catch (IOException e) {
-                    Log.i("link", "connect " + ip + ": " + Log.describe(e));
+                    failed(Log.describe(e));
                     return;
                 }
                 if (stopped) return;
                 Log.i("link", "connect " + ip + ": ok");
+                failures.clear();
                 s.setSoTimeout((int) Link.HANDSHAKE_MS);
                 try {
                     new Link(hub).run(s.getInputStream(), s.getOutputStream(), ip, s);
