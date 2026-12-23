@@ -43,7 +43,7 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.8.1","model":"CEEV","can":"250818","name":"IONIQ 6","powertrain":"ev","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.9.0","model":"CEEV","can":"250818","name":"IONIQ 6","powertrain":"ev","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip","dogMode"]}`
    `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
    `pkg` is the package version, `model` and `can` the model code and firmware date from the unit's firmware name, `name`
    the car's name from that model code (`"Your car"` for a code the package doesn't know).
@@ -110,6 +110,13 @@ Head unit → phone:
     (each entry true open, false closed, null unknown; `windows` and `sunroof` were added in numen.link 1.5.0, so an
     older head unit leaves them out)
     A door, lock or window change is sent at once, not held to `minIntervalMs` (numen.link 1.5.1 and later).
+  - `dogMode`: `{"state":"off"|"armed","setTempC":21.0|null,"id":"<id per run>"|null}` (cap `dogMode`, numen.link 1.9.0 and
+    later). ccNC's Dog Mode, read-only, from the file ccNC writes (native/src/numen/DogMode.java). null: ccNC has written
+    nothing (it may not have Dog Mode). `armed`: the owner tapped Start, sent at once while the car is still on (the link
+    closes when it leaves Ready); it does not say that the climate runs. `setTempC` and `id` are null when off.
+    `off`: cancelled, over, or the car was switched off and is back in Ready. Only `off` ends a run, and it is heard on
+    the next connection. The same `id` can come again for the same run; a new run has a new one.
+    The head unit's walk-away lock stands down while armed; `body.walkAwayLock` keeps saying the owner's setting.
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`

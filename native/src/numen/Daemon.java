@@ -52,6 +52,8 @@ public final class Daemon {
                 return System.currentTimeMillis();
             }
         });
+        hub.dog = new DogMode(Discovery.read("/proc/sys/kernel/random/boot_id").trim());
+        hub.dog.start(hub);
         hub.walkAway = new WalkAway(new File(DIR, "walkaway"));
         hub.walkAway.start(hub);
         watchCaps(hub);

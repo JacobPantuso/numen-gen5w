@@ -437,7 +437,7 @@ public final class Tests {
         Map<String, Object> hello = read(toPhone.in);
         check("hello: pair set, no phone field, the car's id and caps", "hello".equals(hello.get("t"))
                 && b64(pid).equals(hello.get("pair")) && !hello.containsKey("phone")
-                && b64(hub.store.carId()).equals(hello.get("car")) && hello.get("caps").toString().equals("[condition]"));
+                && b64(hub.store.carId()).equals(hello.get("car")) && hello.get("caps").toString().equals("[condition, dogMode]"));
         byte[] np = Crypto.random(16);
         byte[] phoneId = Crypto.random(16);
         byte[] nc = unb64(hello.get("nc"));
@@ -550,7 +550,7 @@ public final class Tests {
         check("auth_ok with the MAC over L", "auth_ok".equals(ok.get("t")) && b64(Crypto.carAuthMac(L, nc, np)).equals(ok.get("mac")));
         Wire.Session ses = new Wire.Session(Crypto.sessionKey(L, nc, np), Wire.DIR_PHONE, Wire.DIR_CAR);
 
-        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("soc", "condition", "body"), "minIntervalMs", 1000));
+        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.asList("soc", "condition", "body", "dogMode"), "minIntervalMs", 1000));
         settle();
         Map<String, Object> full = readUntil(ses, toPhone, "status", null, null);
         check("first status after subscribe is full: " + Json.write(full), full.containsKey("ready") && full.containsKey("gear")
@@ -561,6 +561,13 @@ public final class Tests {
         Map<String, Object> pushed = readUntil(ses, toPhone, "status", null, null);
         check("a door event is sent at once, inside the interval, read live: " + Json.write(pushed),
                 pushed.get("body") instanceof Map && !pushed.containsKey("soc"));
+        check("dogMode is there and null before ccNC writes anything", full.containsKey("dogMode") && full.get("dogMode") == null);
+        hub.dog = new DogMode("b1");
+        hub.dog.update(dogFile("armed", "run-1", "b1"), 1, 0);
+        hub.bodyChanged();
+        Map<String, Object> dogSent = readUntil(ses, toPhone, "status", null, null);
+        check("Dog Mode's start is sent at once, inside the interval: " + Json.write(dogSent),
+                Json.write(dogSent.get("dogMode")).equals("{\"state\":\"armed\",\"setTempC\":21.0,\"id\":\"run-1\"}"));
         String sentFeats = hub.featuresJson();
         check("FEATURES dates the status: soc sent with no value yet, body with one, charging never: " + sentFeats,
                 sentFeats.matches(".*\"soc\":\\{\"at\":[1-9][0-9]*,\"has\":false\\}.*")
@@ -1149,6 +1156,7 @@ public final class Tests {
                 && Managers.open(-1) == null && Managers.open(3) == null);
         check("body: none before the BCM is listened to", Managers.body() == null);
         walkAway();
+        dogMode();
         check("car name: IONIQ 6 from the firmware", Hub.carName(Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 0), null).equals("IONIQ 6")
                 && Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 5).equals("250818"));
         check("car name: Niro, EV by the powertrain, else by the code", Hub.carName("SG2", "ev").equals("Niro EV")
@@ -1297,6 +1305,67 @@ public final class Tests {
         wtick(w, 0, wbody(true, false, Boolean.FALSE), signal, shut - 1000);
         wtick(w, 0, wbody(false, false, Boolean.FALSE), signal, shut);
         return w;
+    }
+
+    static String dogFile(String state, String id, String boot) {
+        return "{\"v\":1,\"state\":\"" + state + "\",\"setTempC\":21.0,\"id\":\"" + id + "\",\"at\":1,\"boot\":\"" + boot + "\"}\n";
+    }
+
+    static void dogMode() {
+        String on = dogFile("armed", "r1", "b1"), off = dogFile("off", "r1", "b1");
+        DogMode d = new DogMode("b1");
+        check("dog mode: nothing written, not JSON, or another version: null", !d.update("", 1, 0) && !d.update("{\"v\":1,", 1, 0)
+                && !d.update("[]", 1, 0) && !d.update(on.replace("\"v\":1", "\"v\":2"), 1, 0) && d.value() == null && !d.armed());
+        check("dog mode: armed without a usable id is ignored", !d.update(dogFile("armed", "", "b1"), 1, 0) && d.value() == null);
+        check("dog mode: armed with its id and temperature, once", d.update(on, 1, 1000) && !d.update(on, 1, 1500) && d.armed()
+                && Json.write(d.value()).equals("{\"state\":\"armed\",\"setTempC\":21.0,\"id\":\"r1\"}"));
+        check("dog mode: a failed read changes nothing", !d.update("", 1, 2000) && d.armed());
+        check("dog mode: cancelled: off, no id or temperature", d.update(off, 1, 3000)
+                && Json.write(d.value()).equals("{\"state\":\"off\",\"setTempC\":null,\"id\":null}"));
+
+        d = new DogMode("b1");
+        d.update(on, 1, 0);
+        check("dog mode: one odd Ready reading, or unknown ones, don't end it", !d.update(on, 0, 500) && !d.update(on, 1, 1000)
+                && !d.update(on, 1, 5000) && !d.update(on, -1, 6000) && d.armed());
+        boolean changed = false;
+        for (long t = 10000; t < 700000; t += 500) changed |= d.update(on, 0, t);
+        check("dog mode: stays armed while the car is off", !changed && d.armed());
+        check("dog mode: back in Ready ends it, though the file still says armed", !d.update(on, 1, 700000)
+                && d.update(on, 1, 701000) && !d.armed() && !d.update(on, 1, 702000) && !d.update(on, 0, 709000) && !d.armed());
+        check("dog mode: a new run counts", d.update(dogFile("armed", "r2", "b1"), 1, 800000) && "r2".equals(d.value().get("id")));
+
+        d = new DogMode("b2");
+        check("dog mode: a file from before the restart is off", d.update(on, 1, 0) && !d.armed() && "off".equals(d.value().get("state")));
+        d = new DogMode("");
+        check("dog mode: no boot id to compare: never armed", d.update(on.replace("b1", ""), 1, 0) && !d.armed());
+        d = new DogMode("b1");
+        check("dog mode: an impossible temperature is null", d.update(on.replace("21.0", "210"), 1, 0) && d.armed()
+                && d.value().get("setTempC") == null);
+
+        Map<String, Object> shut = wbody(false, false, Boolean.FALSE);
+        WalkAway w = walked(10000, NEAR);
+        boolean locked = false;
+        long t = 11000;
+        for (; t < 60000; t += 1000) locked |= dogTick(w, shut, FAR, t, true);
+        check("walk-away: stands down in Dog Mode", !locked && w.status().contains("state=dog_mode"));
+        for (; t < 120000; t += 1000) locked |= dogTick(w, shut, FAR, t, false);
+        check("walk-away: Dog Mode over with the car off: no lock until a door opens and shuts", !locked && w.status().contains("state=armed"));
+        dogTick(w, wbody(true, false, Boolean.FALSE), NEAR, t, false);
+        for (int i = 1; i < 5; i++) dogTick(w, shut, NEAR, t + i * 1000, false);
+        for (int i = 5; i < 30; i++) locked |= dogTick(w, shut, FAR, t + i * 1000, false);
+        check("walk-away: then it locks as usual", locked);
+    }
+
+    static boolean dogTick(WalkAway w, Map<String, Object> body, Integer signal, long now, boolean dog) {
+        WalkAway.Inputs in = new WalkAway.Inputs();
+        in.ready = 0;
+        in.parked = 1;
+        in.body = body;
+        in.signal = signal;
+        in.present = 1;
+        in.now = now;
+        in.dogMode = dog;
+        return w.tick(in);
     }
 
     static void walkAway() {

@@ -28,6 +28,8 @@ final class Hub {
     private final List<Link.Session> sessions = new ArrayList<Link.Session>();
     /** walk-away lock; the daemon swaps in one that keeps its setting on disk */
     volatile WalkAway walkAway = new WalkAway(null);
+    /** ccNC's Dog Mode; the daemon swaps in one that knows this boot and follows ccNC's file */
+    volatile DogMode dog = new DogMode("");
     private int opened, closed, expired, failed;
     private boolean closing;
     /** when each phone's recent condition messages came in (the rate limit) */
@@ -231,7 +233,7 @@ final class Hub {
         sessions.remove(s);
     }
 
-    /** the car reported a door, lock or window change (Managers): every open session sends it at once */
+    /** a door, lock or window (Managers) or Dog Mode changed: every open session sends it at once */
     void bodyChanged() {
         List<Link.Session> open;
         synchronized (this) {

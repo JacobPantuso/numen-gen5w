@@ -244,7 +244,7 @@ public final class MainActivity extends Activity {
     private String fakeLog() {
         StringBuilder sb = new StringBuilder();
         String[] lines = {
-                "12:00:01.102 I setup: package 1.8.1, model CEEV, can 250818, car IONIQ 6",
+                "12:00:01.102 I setup: package 1.9.0, model CEEV, can 250818, car IONIQ 6",
                 "12:00:01.105 I setup: uid 1000",
                 "12:00:01.210 I setup: wlan0 present",
                 "12:00:01.214 I setup: arp wlan0 192.168.43.7 flags 0x2",
@@ -812,6 +812,7 @@ public final class MainActivity extends Activity {
         if (walkState.equals("locking") || walkState.equals("locked")) {
             return walkLockAt > 0 ? "Locked " + ago(walkLockAt) : "Car is locked";
         }
+        if (walkState.equals("dog_mode")) return "Paused during Dog Mode";
         if (walkState.equals("armed")) return "Armed";
         if (walkState.equals("door_open")) return "Waiting for the doors to close";
         if (walkState.equals("lock_unknown")) return "Waiting for the lock state";
@@ -879,8 +880,9 @@ public final class MainActivity extends Activity {
                 out.add(new Feature(FEAT_TITLES[i], "On", POSITIVE, POSITIVE_WASH, "Updated " + ago(at)));
             }
         }
-        Feature walk = new Feature("Walk-Away Lock", !walkOn ? "Off" : walkWired ? "Paused" : "On",
-                walkOn && !walkWired ? POSITIVE : SECONDARY, walkOn && !walkWired ? POSITIVE_WASH : SEPARATOR, walkWhen());
+        boolean paused = walkWired || walkState.equals("dog_mode");
+        Feature walk = new Feature("Walk-Away Lock", !walkOn ? "Off" : paused ? "Paused" : "On",
+                walkOn && !paused ? POSITIVE : SECONDARY, walkOn && !paused ? POSITIVE_WASH : SEPARATOR, walkWhen());
         walk.click = new View.OnClickListener() {
             public void onClick(View v) {
                 toggleWalk();

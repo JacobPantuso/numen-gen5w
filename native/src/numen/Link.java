@@ -30,7 +30,8 @@ final class Link {
     static final long CHECK_MS = 250, POLL_MS = 1000, STATE_MS = 2000, STATUS_MS = 1000, CHARGE_RESEND_MS = 5000;
     static final long MINUTE_MS = 60000;
     static final int MAX_LEASE_SEC = 1800, MAX_ETA_SEC = 14400, MAX_ID = 50;
-    static final String[] GROUPS = {"soc", "packTemp", "range", "charging", "body", "occupancy", "condition", "energy", "trip"};
+    static final String[] GROUPS = {"soc", "packTemp", "range", "charging", "body", "occupancy", "condition", "energy", "trip",
+            "dogMode"};
 
     private final Hub hub;
     private volatile boolean authed;
@@ -173,6 +174,7 @@ final class Link {
         List<Object> c = new ArrayList<Object>();
         c.addAll(hub.car.caps());
         if (hub.car.indicator() >= 0) c.add("condition");
+        c.add("dogMode");   // this package can report it; the field stays null until ccNC writes its file
         return c;
     }
 
@@ -636,6 +638,7 @@ final class Link {
                 else if (f.equals("energy")) v.put("energy", s.values.get("energy"));
                 else if (f.equals("trip")) v.put("trip", s.values.get("trip"));
                 else if (f.equals("occupancy")) v.put("occupancy", null);
+                else if (f.equals("dogMode")) v.put("dogMode", hub.dog.value());
             }
             return v;
         }

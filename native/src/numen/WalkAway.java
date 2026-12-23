@@ -30,7 +30,7 @@ import java.util.Set;
  *      CarPlay ended), means the access point or the phone's Wi-Fi went, not that the owner walked off: no lock.
  * Timing runs on the monotonic clock (SystemClock.elapsedRealtime): the wall clock jumps when the unit sets its time.
  * After a lock (ours, or the owner's own with the fob or handle), the car unlocking again re-arms it, and a door has to
- * open and shut again before the next lock. READY disarms. Off by default; the setting (on/off and the line) is a file in
+ * open and shut again before the next lock. READY disarms, and so does ccNC's Dog Mode, which has its own lock. Off by default; the setting (on/off and the line) is a file in
  * the daemon's folder.
  */
 final class WalkAway {
@@ -46,6 +46,7 @@ final class WalkAway {
         int present;        // 1 a phone answered or has a signal, 0 none, -1 no phone address known
         Integer signal;     // the strongest watched phone's signal in dBm, null when none could be read
         int doorOpens;      // Managers.doorOpens: the BCM's door-open events so far
+        boolean dogMode;    // ccNC's Dog Mode is on: ccNC or the owner locks the car
         long now;           // monotonic ms
         long wall;          // the wall clock, for lastLock only (0: use now)
     }
@@ -174,6 +175,14 @@ final class WalkAway {
             goneSince = belowSince = quickSince = shutAt = lockSentAt = 0;
             resetSignal();
             state(enabled ? "driving" : "off");
+            return false;
+        }
+        if (in.dogMode) {
+            // never a second locker; if it is cancelled with the car off, a door has to open and shut again first
+            armed = doorOpened = doorCycled = waitUnlock = false;
+            goneSince = belowSince = quickSince = shutAt = lockSentAt = 0;
+            resetSignal();
+            state(enabled ? "dog_mode" : "off");
             return false;
         }
         Map<String, Object> b = in.body;
@@ -443,6 +452,7 @@ final class WalkAway {
                             }
                         }
                         in.doorOpens = Managers.doorOpens;
+                        in.dogMode = hub.dog.armed();
                         in.now = android.os.SystemClock.elapsedRealtime();
                         in.wall = hub.clock.now();
                         if (enabled && in.ready == 0 && in.present != lastPresent) {

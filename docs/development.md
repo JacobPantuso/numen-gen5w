@@ -41,6 +41,13 @@ past it for 1 s, locks. A phone that goes silent locks only if its signal was al
 vanishes while strong (the access point or its Wi-Fi went down) never does. Every clock starts at the last door shutting at
 the earliest. Unlocking re-arms it. A daemon that starts with the car already off doesn't arm. Logged under `walkaway`.
 
+## Dog Mode
+
+ccNC runs it; this package only reports it (native/src/numen/DogMode.java). ccNC writes `/data/ccnc/dogmode.json` when the
+owner taps Start: `{"v":1,"state":"off"|"armed","setTempC":21.0,"id":"<new per run>","at":<elapsedRealtime ms>,"boot":"<boot_id>"}`,
+to a temporary file and renamed. It is read every 0.5 s. While armed, walk-away lock stands down (state `dog_mode`). Logged
+under `dogmode`.
+
 ## First setup logs
 
 The first lines after the service starts are the setup report: package, model, CAN, uid, the `ro.build.product*` properties,

@@ -32,7 +32,7 @@ now, and the Walk-Away Lock switch.
 
 ## Install
 
-Install **Numen** from the NEMESIS store, or put `numen.link-1.8.1.zip` (from
+Install **Numen** from the NEMESIS store, or put `numen.link-1.9.0.zip` (from
 [Releases](../../releases)) on a USB stick and install it through NEMESIS.
 
 ## Pair your iPhone
