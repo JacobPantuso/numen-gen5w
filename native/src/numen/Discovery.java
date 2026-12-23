@@ -21,13 +21,17 @@ final class Discovery {
 
     /** the wired phone as last read: kept when a read fails, so a failed exec doesn't end a live link */
     private static List<String> wired = new ArrayList<String>();
+    private static boolean warned;
 
-    static List<String> neighbours() {
+    /** the cabled phone alone, else the Wi-Fi ones; both while pairing, so another phone can pair with one on the cable */
+    static List<String> neighbours(boolean pairing) {
         List<String> cable = wired();
-        if (!cable.isEmpty()) return cable;
+        if (!cable.isEmpty() && !pairing) return cable;
         List<String> ips = parseArp(read(ARP));
         if (ips.isEmpty()) ips = parseLeases(read(LEASES));
-        return ips;
+        List<String> all = new ArrayList<String>(cable);
+        all.addAll(ips);
+        return all;
     }
 
     /** whether a link's address is the wired one */
@@ -49,7 +53,8 @@ final class Discovery {
             for (String l; (l = r.readLine()) != null;) sb.append(l).append('\n');
             if (p.waitFor() == 0) wired = parseNeigh(sb.toString());
         } catch (IOException e) {
-            Log.w("discovery", "wired neighbours not read: " + Log.describe(e));
+            if (!warned) Log.w("discovery", "wired neighbours not read: " + Log.describe(e));
+            warned = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {

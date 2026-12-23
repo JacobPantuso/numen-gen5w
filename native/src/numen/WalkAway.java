@@ -138,6 +138,18 @@ final class WalkAway {
         }
     }
 
+    /**
+     * CarPlay is on the cable: forget the phones seen on Wi-Fi, so an earlier one (a passenger's) walking off can't lock
+     * the car around a driver whose phone is cabled. Nothing locks until a phone links over Wi-Fi again.
+     */
+    synchronized void cabled() {
+        if (phones.isEmpty()) return;
+        phones.clear();
+        goneSince = belowSince = quickSince = 0;
+        resetSignal();
+        Log.i("walkaway", "CarPlay is on the cable: no phone watched until one links over Wi-Fi");
+    }
+
     synchronized List<String> phones() {
         return new ArrayList<String>(phones);
     }

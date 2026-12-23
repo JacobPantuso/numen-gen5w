@@ -77,7 +77,8 @@ public final class Daemon {
         Set<String> seen = new TreeSet<String>();
         while (true) {
             try {
-                List<String> ips = Discovery.neighbours();
+                List<String> ips = Discovery.neighbours(hub.pairing() != null);
+                if (!ips.isEmpty() && Discovery.isWired(ips.get(0))) hub.walkAway.cabled();
                 Set<String> now = new TreeSet<String>(ips);
                 if (!now.equals(seen)) {
                     for (String ip : now) if (!seen.contains(ip)) Log.i("discovery", "address found: " + ip);
