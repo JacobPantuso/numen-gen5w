@@ -138,12 +138,16 @@ final class WalkAway {
         }
     }
 
+    /** CarPlay runs over the cable now (status, for the screen) */
+    private boolean wired;
+
     /**
-     * CarPlay is on the cable: forget the phones seen on Wi-Fi, so an earlier one (a passenger's) walking off can't lock
+     * Whether CarPlay is on the cable. When it is: forget the phones seen on Wi-Fi, so an earlier one (a passenger's) walking off can't lock
      * the car around a driver whose phone is cabled. Nothing locks until a phone links over Wi-Fi again.
      */
-    synchronized void cabled() {
-        if (phones.isEmpty()) return;
+    synchronized void cable(boolean on) {
+        wired = on;
+        if (!on || phones.isEmpty()) return;
         phones.clear();
         goneSince = belowSince = quickSince = 0;
         resetSignal();
@@ -154,10 +158,11 @@ final class WalkAway {
         return new ArrayList<String>(phones);
     }
 
-    /** the ctl reply: WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|- */
+    /** the ctl reply: WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|- wired=0|1 */
     synchronized String status() {
         return "WALKAWAY on=" + (enabled ? 1 : 0) + " state=" + state + " lastLock=" + lastLockAt + " line=" + line
-                + " signal=" + (smoothedValid ? String.valueOf(Math.round(smoothed)) : "-");
+                + " signal=" + (smoothedValid ? String.valueOf(Math.round(smoothed)) : "-")
+                + " wired=" + (wired ? 1 : 0);
     }
 
     /** one step; true when the car should be locked now */

@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
     private final long[] featAt = new long[FEAT_GROUPS.length];
     private final boolean[] featHas = new boolean[FEAT_GROUPS.length];
     // WALKAWAY: on or off, what it is doing, and when it last locked (0: not this power cycle)
-    private boolean walkOn;
+    private boolean walkOn, walkWired;
     private String walkState = "off";
     private long walkLockAt;
 
@@ -776,6 +776,7 @@ public final class MainActivity extends Activity {
         for (String kv : line.split(" ")) {
             if (kv.startsWith("on=")) walkOn = kv.equals("on=1");
             else if (kv.startsWith("state=")) walkState = kv.substring(6);
+            else if (kv.startsWith("wired=")) walkWired = kv.equals("wired=1");
             else if (kv.startsWith("lastLock=")) {
                 try {
                     walkLockAt = Long.parseLong(kv.substring(9));
@@ -806,7 +807,8 @@ public final class MainActivity extends Activity {
 
     /** the walk-away row's second line */
     private String walkWhen() {
-        if (!walkOn) return "Locks the car when your phone leaves";
+        if (walkWired) return "Needs wireless CarPlay";
+        if (!walkOn) return "Locks the car when your phone leaves. Wireless CarPlay only.";
         if (walkState.equals("locking") || walkState.equals("locked")) {
             return walkLockAt > 0 ? "Locked " + ago(walkLockAt) : "Car is locked";
         }
@@ -877,8 +879,8 @@ public final class MainActivity extends Activity {
                 out.add(new Feature(FEAT_TITLES[i], "On", POSITIVE, POSITIVE_WASH, "Updated " + ago(at)));
             }
         }
-        Feature walk = new Feature("Walk-Away Lock", walkOn ? "On" : "Off", walkOn ? POSITIVE : SECONDARY,
-                walkOn ? POSITIVE_WASH : SEPARATOR, walkWhen());
+        Feature walk = new Feature("Walk-Away Lock", !walkOn ? "Off" : walkWired ? "Paused" : "On",
+                walkOn && !walkWired ? POSITIVE : SECONDARY, walkOn && !walkWired ? POSITIVE_WASH : SEPARATOR, walkWhen());
         walk.click = new View.OnClickListener() {
             public void onClick(View v) {
                 toggleWalk();

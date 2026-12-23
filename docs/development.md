@@ -27,7 +27,7 @@ inputs and the outputs of this code, for the iOS side to check against.
 `PAIR_OPEN` (the QR payload, or `ERR full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
 `STATE` (pairing, counts), `COND` (the warming STATE line), `CAR` (`CAR <name>`), `FEATURES` (JSON: when the warming state last changed, and
 when battery level, charging and doors and trunk last went to a phone and whether the car had a value), `WALKAWAY [on|off]`
-(`WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|-`, also `WALKAWAY line <dBm>`; see Walk-away lock below), `LOG [n]` (the last n
+(`WALKAWAY on=0|1 state=<word> lastLock=<ms> line=<dBm> signal=<dBm>|- wired=0|1`, also `WALKAWAY line <dBm>`; see Walk-away lock below), `LOG [n]` (the last n
 lines, default 200, at most 500).
 
 ## Walk-away lock

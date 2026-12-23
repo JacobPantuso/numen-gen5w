@@ -19,7 +19,7 @@ When your iPhone is connected over CarPlay, the head unit sends Numen:
 | **Preconditioning** | Numen can ask the car to warm the battery on the way to a charger, and sees whether it is warming |
 
 It also adds **Walk-Away Lock** (off until you turn it on): after you switch the car off and get out, the head unit
-locks the doors once your phone walks away.
+locks the doors once your phone walks away. It works with wireless CarPlay only.
 
 The head unit's **Numen** app (on the home screen and in NEMESIS) shows your paired phones, what Numen is using right
 now, and the Walk-Away Lock switch.

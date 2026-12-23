@@ -1347,15 +1347,17 @@ public final class Tests {
         cab.phoneAt("192.168.0.121");
         cab.phoneAt("fe80::1%ncm0");
         check("walk-away: only Wi-Fi phones are watched", cab.phones().equals(Arrays.asList("192.168.0.121")));
-        cab.cabled();
+        cab.cable(true);
+        check("walk-away: the status says CarPlay is on the cable", cab.status().endsWith(" wired=1"));
         WalkAway.Inputs cabled = new WalkAway.Inputs();
         cabled.ready = 0; cabled.parked = 1; cabled.body = shut; cabled.present = -1;
         boolean cabLocked = false;
         for (cabled.now = 11000; cabled.now <= 60000; cabled.now += 1000) cabLocked |= cab.tick(cabled);
         check("walk-away: CarPlay on the cable: earlier Wi-Fi phones are forgotten and nothing locks",
                 cab.phones().isEmpty() && !cabLocked);
+        cab.cable(false);
         cab.phoneAt("192.168.0.121");
-        check("walk-away: a phone back on Wi-Fi is watched again", cab.phones().size() == 1);
+        check("walk-away: a phone back on Wi-Fi is watched again", cab.phones().size() == 1 && cab.status().endsWith(" wired=0"));
 
         WalkAway st = walked(10000, Integer.valueOf(-63));
         for (long x = 11000; x <= 16000; x += 1000) wtick(st, 0, shut, Integer.valueOf(-63), x);
