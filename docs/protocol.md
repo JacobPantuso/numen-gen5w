@@ -8,7 +8,8 @@ Both sides implement exactly this. Change it only by bumping `v`.
 - Numen (iPhone) listens with `NWListener` on **TCP 47620** while its CarPlay scene is connected and while its
   pairing screen is open. iOS asks no Local Network permission for incoming connections.
 - The package daemon connects **out** to the phone. It finds the phone's IPv4 address in `/proc/net/arp` (entries on
-  `wlan0`), falling back to dnsmasq's lease file, and retries every 3 s while an address is present. The car opens no
+  `wlan0`), falling back to dnsmasq's lease file, or, with wired CarPlay (1.8.1 and
+  later), the phone's IPv6 link-local address on `ncm0`, which is used before Wi-Fi, and retries every 3 s while an address is present. The car opens no
   listening port on the network.
 - One connection at a time per phone. Either side may close; the daemon reconnects.
 
@@ -33,7 +34,7 @@ Every frame: `u32 big-endian length N`, then `N` bytes of body.
 
 ## QR code (pairing)
 
-Shown on the head unit by Nemesis › Numen › Pair New Phone, only in Park, valid **120 s, single use**:
+Shown on the head unit by Nemesis › Numen › Pair New Phone, in any gear, valid **120 s, single use**:
 
 `numen://pair?v=1&car=<b64url carId>&p=<b64url 8-byte pairId>&s=<b64url s>&name=<percent-encoded car name>`
 
@@ -42,10 +43,12 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.8.0","model":"CEEV","can":"250818","name":"IONIQ 6","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.8.1","model":"CEEV","can":"250818","name":"IONIQ 6","powertrain":"ev","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip"]}`
    `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
    `pkg` is the package version, `model` and `can` the model code and firmware date from the unit's firmware name, `name`
    the car's name from that model code (`"Your car"` for a code the package doesn't know).
+   `powertrain` (1.8.1 and later) is `"ev"` or `"phev"` by which of the car's own apps its firmware has, null when that
+   doesn't tell (a hybrid, or a firmware not seen yet).
 2. Phone → head unit, `auth`:
    `{"t":"auth","np":"<b64 16 bytes>","phone":"<b64 phoneId>","name":"Jacob's iPhone","mac":"<b64 HMAC(K, "numen-auth-p" ‖ nc ‖ np)>"}`
    Which key `K` the phone uses, in this order:
@@ -56,7 +59,8 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
    The head unit looks the phone up by `phone`: a stored phone → checks `L`, and while pairing is open also `s` (a match
    on `s` re-pairs and replaces that entry); an unknown phone while pairing is open → `s`; else `unknown_phone`.
 3. Head unit → phone: `{"t":"auth_ok","mac":"<b64 HMAC(K, "numen-auth-c" ‖ nc ‖ np)>"}`,
-   or `{"t":"error","code":"unknown_phone"|"pair_expired"|"pair_paused"|"full"|"not_park"|"version"}` and close.
+   or `{"t":"error","code":"unknown_phone"|"pair_expired"|"pair_paused"|"full"|"version"}` and close.
+   (`not_park` was dropped in 1.8.1: pairing works in any gear.)
 4. **Pairing only**, after `auth_ok`: both compute
    `L = HKDF(ikm = s, salt = nc ‖ np, info = "numen-link-v1 " ‖ carId ‖ phoneId, 32)` (carId and phoneId raw bytes).
    Nothing is stored before this point. The head unit stores `{phoneId, name, L}` (a phone with the same phoneId is
@@ -92,7 +96,7 @@ Head unit → phone:
     (Gen5W: `plugged` and `plug` only while charging, null otherwise; `powerKw` null)
   - `energy`: `{"odometerKm":39592.8,"packEnergyWh":37388,"capacityWh":77400}` (numen.link 1.7.0 and later). Odometer in
     0.1 km steps (converted on a miles car); packEnergyWh is the pack's remaining energy (HEV ENERGYMAP_1000MS, 2 Wh a
-    step), not yet checked across a drive; capacityWh the usable capacity. Each null when unread.
+    step), not yet checked across a drive; capacityWh the pack's capacity as the car reports it (77400 on the 77.4 kWh IONIQ 6, so the rated size, not the usable one). Each null when unread.
   - `trip`: `{"driveWh":int,"climateWh":int,"electronicsWh":int,"batteryCareWh":int,"regenWh":int}` (numen.link 1.7.0
     and later): the car's per-trip energy sums, scaled as the stock EV app does on CAN DB generation 2+ (ccNC EV
     EvData.energy()). driveWh is net of regen and can be negative. When they reset (READY, end of drive, trip reset) is
@@ -102,6 +106,7 @@ Head unit → phone:
     them Driver and Passenger (numen.link 1.6.0 and later; older head units leave it out: assume `left`).
     `walkAwayLock` (true|false, numen.link 1.6.1 and later; missing = false): the head unit's own walk-away lock setting,
     read-only, re-sent at once when it changes. While it is true, Numen keeps its own walk-away lock off.
+    Always false on a wired link (1.8.1 and later): the head unit's lock goes by the phone's Wi-Fi signal.
     (each entry true open, false closed, null unknown; `windows` and `sunroof` were added in numen.link 1.5.0, so an
     older head unit leaves them out)
     A door, lock or window change is sent at once, not held to `minIntervalMs` (numen.link 1.5.1 and later).

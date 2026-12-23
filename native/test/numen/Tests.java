@@ -407,6 +407,12 @@ public final class Tests {
                 + "10.0.0.4          0x1         0x2         aa:bb:cc:00:00:04     *        eth0\n";
         check("ARP: complete wlan0 entries only: " + Discovery.parseArp(arp), Discovery.parseArp(arp)
                 .equals(Arrays.asList("192.168.43.1", "192.168.43.7")));
+        check("wired: resolved link-local neighbours of ncm0 only", Discovery.parseNeigh(
+                "fe80::f49d:a9ff:fe9c:4c74 lladdr f6:9d:a9:9c:4c:74 REACHABLE\nfe80::1 lladdr aa:bb:cc:00:00:01 router STALE\n"
+                + "fe80::2  FAILED\nfe80::3 INCOMPLETE\n2001:db8::1 lladdr aa:bb:cc:00:00:02 REACHABLE\n\n")
+                .equals(Arrays.asList("fe80::f49d:a9ff:fe9c:4c74%ncm0", "fe80::1%ncm0")));
+        check("wired: told by the address", Discovery.isWired("fe80::1%ncm0") && !Discovery.isWired("192.168.0.121")
+                && !Discovery.isWired(null));
         check("leases: the address column", Discovery.parseLeases("1700000 aa:bb 192.168.43.20 iphone *\n")
                 .equals(Arrays.asList("192.168.43.20")));
     }
@@ -1018,7 +1024,7 @@ public final class Tests {
         check("the store reloads what it wrote: " + fresh.phones().size(), fresh.phones().size() == Store.MAX_PHONES);
         Hub h2 = hub(newDir(), car, new FakeCond());
         car.gear = "D";
-        check("not in Park: PAIR_OPEN refused", h2.openPairing().equals("ERR not_park"));
+        check("out of Park: pairing opens", h2.openPairing().startsWith("numen://"));
         car.gear = null;
         check("gear unknown on this car: allowed", h2.openPairing().startsWith("numen://"));
     }
@@ -1143,9 +1149,16 @@ public final class Tests {
                 && Managers.open(-1) == null && Managers.open(3) == null);
         check("body: none before the BCM is listened to", Managers.body() == null);
         walkAway();
-        check("car name: IONIQ 6 from the firmware", Hub.carName(Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 0)).equals("IONIQ 6")
+        check("car name: IONIQ 6 from the firmware", Hub.carName(Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 0), null).equals("IONIQ 6")
                 && Hub.firmwareField("CEEV.CAN.0000.V014.010.250818", 5).equals("250818"));
-        check("car name: unknown model", Hub.carName(Hub.firmwareField("OSPE.USA.0000.V016.010.260903", 0)).equals("Your car")
+        check("car name: Niro, EV by the powertrain, else by the code", Hub.carName("SG2", "ev").equals("Niro EV")
+                && Hub.carName("SG2EV", "phev").equals("Niro") && Hub.carName("SG2EV", null).equals("Niro EV")
+                && Hub.carName("SG2_E", null).equals("Niro EV") && Hub.carName("SG2", null).equals("Niro")
+                && Hub.carName("SG2HEV", null).equals("Niro"));
+        String evApp = "com.hkmc.daudio.app.ev3 1000 0 /data/data/x\n", phevApp = "com.hkmc.daudio.app.phev2 1000 0 /data/data/y\n";
+        check("powertrain by the car's own app; neither or both: null", "ev".equals(Hub.powertrain(evApp))
+                && "phev".equals(Hub.powertrain(phevApp)) && Hub.powertrain("") == null && Hub.powertrain(evApp + phevApp) == null);
+        check("car name: unknown model", Hub.carName(Hub.firmwareField("OSPE.USA.0000.V016.010.260903", 0), null).equals("Your car")
                 && Hub.firmwareField("", 0).equals("") && Hub.firmwareField(null, 5).equals(""));
         check("energy: Jacob's car", Json.write(Car.Reflect.energy(395928, 1, 18694, 38700))
                 .equals("{\"odometerKm\":39592.8,\"packEnergyWh\":37388,\"capacityWh\":77400}"));

@@ -28,16 +28,16 @@ now, and the Walk-Away Lock switch.
 
 - A Gen5W head unit running NEMESIS. Built and tested on an IONIQ 6 (CEEV CAN firmware); other Gen5W EVs should work,
   and the readings a car doesn't have simply stay empty.
-- The Numen app on your iPhone, connected to the car with wireless CarPlay.
+- The Numen app on your iPhone, connected to the car with CarPlay, wireless or wired.
 
 ## Install
 
-Install **Numen** from the NEMESIS store, or put `numen.link-1.8.0.zip` (from
+Install **Numen** from the NEMESIS store, or put `numen.link-1.8.1.zip` (from
 [Releases](../../releases)) on a USB stick and install it through NEMESIS.
 
 ## Pair your iPhone
 
-1. With the car in **Park**, open **Numen** on the head unit and tap **Pair New Phone**. A QR code shows for 2 minutes.
+1. Open **Numen** on the head unit and tap **Pair New Phone**. A QR code shows for 2 minutes.
 2. On your iPhone, open Numen › Settings › Head Unit › **Connect** and scan the code.
 3. The head unit shows *iPhone is paired*. From now on Numen connects by itself whenever CarPlay does.
 
@@ -45,8 +45,8 @@ Up to four phones can be paired. Remove one from the head unit's phone list, or 
 
 ## How it works
 
-- **Over CarPlay's own Wi-Fi.** Wireless CarPlay puts your iPhone on the head unit's Wi-Fi. The package finds the phone
-  there and connects to Numen, which listens while CarPlay is up. The head unit opens no port of its own, and nothing
+- **Over CarPlay's own connection.** Wireless CarPlay puts your iPhone on the head unit's Wi-Fi, and wired CarPlay makes a
+  small network over the cable. The package finds the phone there and connects to Numen, which listens while CarPlay is up. The head unit opens no port of its own, and nothing
   goes to the internet or any server.
 - **Paired with a one-time code.** The QR code carries a single-use secret. Pairing turns it into a key that only your
   phone and this head unit hold. Every message after that is signed with it, so another device on the Wi-Fi can't send
@@ -70,6 +70,7 @@ WiCAN's) so the car only ever gets one lock.
 - A phone that just disappears while its signal is still strong (the Wi-Fi switching off, someone still in the car)
   doesn't lock the car.
 - Unlocking the car re-arms it.
+- It needs wireless CarPlay. With a cable, Numen keeps using its own walk-away lock.
 
 The head unit stays on for a few minutes after you walk away, which is how it sees you go.
 

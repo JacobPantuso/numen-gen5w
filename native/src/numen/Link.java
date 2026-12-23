@@ -62,6 +62,7 @@ final class Link {
         hello.put("model", MODEL);
         hello.put("can", CAN);
         hello.put("name", Hub.carName());
+        hello.put("powertrain", Hub.powertrain());
         hello.put("caps", caps());
         Wire.write(out, Crypto.bytes(Json.write(hello)));
         Log.i("link", "hello to " + peer + ", pairing " + (pairing == null ? "closed" : "open"));
@@ -626,7 +627,12 @@ final class Link {
                     v.put("packTempMaxC", s.values.get("packTempMaxC"));
                 } else if (f.equals("range")) v.put("rangeKm", s.values.get("rangeKm"));
                 else if (f.equals("charging")) v.put("charging", s.values.get("charging"));
-                else if (f.equals("body")) v.put("body", hub.car.body());   // live: never older than a BODY push
+                else if (f.equals("body")) {
+                    Map<String, Object> b = hub.car.body();   // live: never older than a BODY push
+                    // walk-away here goes by the phone's Wi-Fi signal, which a cabled phone has none of: Numen keeps its own
+                    if (b != null && Discovery.isWired(peer)) b.put("walkAwayLock", Boolean.FALSE);
+                    v.put("body", b);
+                }
                 else if (f.equals("energy")) v.put("energy", s.values.get("energy"));
                 else if (f.equals("trip")) v.put("trip", s.values.get("trip"));
                 else if (f.equals("occupancy")) v.put("occupancy", null);

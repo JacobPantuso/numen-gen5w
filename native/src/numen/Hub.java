@@ -66,12 +66,11 @@ final class Hub {
         this.clock = clock;
     }
 
-    /** PAIR_OPEN: the QR payload, or an error reason (paused, full, not_park) */
+    /** PAIR_OPEN: the QR payload, or an error reason (paused, full). In any gear: scanning the screen is the check. */
     synchronized String openPairing() {
         long now = clock.now();
         if (paused(now)) return refuse("ERR paused", "pairing paused for 10 minutes");
         if (store.full()) return refuse("ERR full", "4 phones stored: remove one first");
-        if (car.parked() == 0) return refuse("ERR not_park", "not in Park");
         if (pairing != null) Log.i("pair", "pairing reopened: the earlier QR is void");
         pairing = new Pairing(Crypto.random(8), Crypto.random(32), now + PAIR_MS);
         opened++;
@@ -163,18 +162,38 @@ final class Hub {
     }
 
     /**
-     * The name of the car in hello and the QR: the car's name from the firmware's model code (ro.build.product, e.g. CEEV.CAN.0000.V014.010.250818: CEEV is the
-     * IONIQ 6). Only codes known for sure are named; any other is "Your car".
+     * The name of the car in hello and the QR: the car's name from the firmware's model code (ro.build.product, e.g.
+     * CEEV.CAN.0000.V014.010.250818: CEEV is the IONIQ 6). Only codes known for sure are named; any other is "Your car".
+     * SG2 is the Niro from 2022 on, sold as hybrid, plug-in and EV: "EV" only when the powertrain or the code says so.
      */
     static String carName() {
-        return carName(firmwareField(0));
+        return carName(firmwareField(0), powertrain());
     }
 
-    static String carName(String model) {
+    /**
+     * "ev" or "phev" by which of the car's own apps the firmware carries (EV3 or PHEV2, as ccNC Home tells them apart);
+     * null when neither or both are there: a hybrid, a petrol car, or a firmware not seen yet.
+     */
+    static String powertrain() {
+        return powertrain(Discovery.read("/data/system/packages.list"));
+    }
+
+    static String powertrain(String packages) {
+        boolean ev = PackageUid.parse(packages, "com.hkmc.daudio.app.ev3") >= 0;
+        boolean phev = PackageUid.parse(packages, "com.hkmc.daudio.app.phev2") >= 0;
+        return ev == phev ? null : ev ? "ev" : "phev";
+    }
+
+    static String carName(String model, String powertrain) {
         if (model.equals("CEEV")) return "IONIQ 6";
         if (model.equals("NEEV")) return "IONIQ 5";
         if (model.equals("CVEV")) return "EV6";
         if (model.equals("JWEV")) return "GV60";
+        if (model.startsWith("SG2")) {
+            boolean ev = powertrain != null ? powertrain.equals("ev")
+                    : model.contains("EV") && !model.contains("HEV") || model.startsWith("SG2_E");
+            return ev ? "Niro EV" : "Niro";
+        }
         return "Your car";
     }
 

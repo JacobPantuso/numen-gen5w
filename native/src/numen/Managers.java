@@ -106,7 +106,13 @@ final class Managers {
         }
         h.postDelayed(new Runnable() {
             public void run() {
-                if (pgs == null) gear(ctx);
+                if (pgs == null) {
+                    gear(ctx);
+                    if (pgs != null) {
+                        Log.i("car", "gear up after " + (waited + RETRY_MS) / 1000 + " s: "
+                                + (parked() == -1 ? "unknown" : parked() == 1 ? "P" : "not P"));
+                    }
+                }
                 if (!cluster) {
                     battery(ctx);
                     if (cluster) {
@@ -124,8 +130,20 @@ final class Managers {
         }, RETRY_MS);
     }
 
-    private static void gear(Context ctx) {
+    /**
+     * Throws unless the car service com.hkmc.Service.<field> is up. The managers look their service up once, when made,
+     * and don't say when it is missing: a PgsManager made too early answers "not P" for good, and a BCMManager whose
+     * first listener failed takes every later one without registering it. So none is made before its service.
+     */
+    private static void needService(String field) throws Exception {
+        String name = (String) Class.forName("com.hkmc.Service").getField(field).get(null);
+        Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, name);
+        if (binder == null) throw new IllegalStateException(field + " not up yet");
+    }
+
+    static void gear(Context ctx) {
         try {
+            needService("PGS_SERVICE");
             Class<?> k = Class.forName("com.hkmc.pgs.PgsManager");
             Object p = k.getConstructor(Context.class).newInstance(ctx);
             gearP = k.getMethod("getGearPStatus");
@@ -143,6 +161,7 @@ final class Managers {
 
     private static void battery(Context ctx) {
         try {
+            needService("CLUSTER_SERVICE");
             final com.hkmc.cluster.NavigationCluster n = new com.hkmc.cluster.NavigationCluster(ctx);
             n.addListener(new com.hkmc.cluster.NavigationClusterListener() {
                 @Override
@@ -176,8 +195,9 @@ final class Managers {
         }
     }
 
-    private static void body(Context ctx) {
+    static void body(Context ctx) {
         try {
+            needService("BCM_SERVICE");
             Class<?> k = Class.forName("com.hkmc.bcm.BCMManager");
             if (bcmMgr == null) bcmMgr = k.getConstructor(Context.class).newInstance(ctx);
             Object m = bcmMgr;
@@ -214,6 +234,7 @@ final class Managers {
             bcm = m;
             body = true;
         } catch (Throwable e) {
+            if (!doorAdded) bcmMgr = null;   // its listener never registered and never will: the next try makes a new one
             if (!warnedBody) Log.w("car", "doors and windows unavailable: " + Log.describe(e) + " (trying again every 5 s)");
             warnedBody = true;
         }

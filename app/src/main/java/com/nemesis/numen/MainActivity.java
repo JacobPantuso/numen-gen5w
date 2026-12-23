@@ -41,7 +41,7 @@ import java.util.Set;
  * The Numen screen on the head unit: the phones, the features card, pairing (the QR for Numen to scan), and the
  * daemon's log. Every position is in design pixels on a 1920 x 720 screen and scaled to the real one. It talks only to
  * numen.ctl. With intent extra preview=<screen> it shows fake data and never touches the socket. Screens: home,
- * home-empty, home-off, remove-confirm, pair, paired, log, error-park, error-full, error-paused, and welcome (the
+ * home-empty, home-off, remove-confirm, pair, paired, log, error-full, error-paused, and welcome (the
  * intro over home; other previews skip it).
  */
 public final class MainActivity extends Activity {
@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     static final String[] FEAT_GROUPS = {"soc", "charging", "body"};
     static final String[] FEAT_TITLES = {"Battery Level", "Charging Status", "Doors and Trunk"};
 
-    static final int KIND_OTHER = 0, KIND_PARK = 1, KIND_FULL = 2, KIND_PAUSED = 3;
+    static final int KIND_OTHER = 0, KIND_FULL = 1, KIND_PAUSED = 2;
     /** the welcome: the icon and wordmark come in, hold, then the home screen crossfades in under them */
     static final long WELCOME_IN_MS = 600, WELCOME_HOLD_MS = 700, WELCOME_OUT_MS = 400;
 
@@ -228,9 +228,6 @@ public final class MainActivity extends Activity {
         } else if (name.equals("log")) {
             screen = "log";
             logText = fakeLog();
-        } else if (name.equals("error-park")) {
-            error = "Shift to P to pair a phone";
-            errorKind = KIND_PARK;
         } else if (name.equals("error-full")) {
             phones.add(new Phone("preview-3", "Alex's iPhone", now - 86400000L, false));
             phones.add(new Phone("preview-4", "Taylor's iPhone", now - 3 * 86400000L, false));
@@ -247,7 +244,7 @@ public final class MainActivity extends Activity {
     private String fakeLog() {
         StringBuilder sb = new StringBuilder();
         String[] lines = {
-                "12:00:01.102 I setup: package 1.8.0, model CEEV, can 250818, car IONIQ 6",
+                "12:00:01.102 I setup: package 1.8.1, model CEEV, can 250818, car IONIQ 6",
                 "12:00:01.105 I setup: uid 1000",
                 "12:00:01.210 I setup: wlan0 present",
                 "12:00:01.214 I setup: arp wlan0 192.168.43.7 flags 0x2",
@@ -457,11 +454,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showError(String reply) {
-        if (reply.equals("ERR not_park")) {
-            error = "Shift to P to pair a phone";
-            errorKind = KIND_PARK;
-            errorBody = null;
-        } else if (reply.equals("ERR full")) {
+        if (reply.equals("ERR full")) {
             error = "This car has 4 phones. Remove one first.";
             errorKind = KIND_FULL;
             errorBody = null;
@@ -1101,12 +1094,10 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** the error's icon in a 72 px rounded square: P, a phone, a clock, or ! */
+    /** the error's icon in a 72 px rounded square: a phone, a clock, or ! */
     private void icon(int kind, int x, int y) {
         box(x, y, 72, 72, WARNING_WASH, 20);
-        if (kind == KIND_PARK) {
-            textCenter("P", 44, WARNING, true, x, y, 72, 72);
-        } else if (kind == KIND_FULL) {
+        if (kind == KIND_FULL) {
             outline(x + 21, y + 14, 30, 44, WARNING, 4, 7);
         } else if (kind == KIND_PAUSED) {
             outline(x + 14, y + 14, 44, 44, WARNING, 4, 22);

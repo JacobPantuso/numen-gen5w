@@ -228,7 +228,8 @@ public final class Daemon {
      * its exception, and the warming state. Each item is on its own line; none of it is a secret.
      */
     static void setup(Hub hub) {
-        Log.i("setup", "package " + Link.PKG + ", model " + Link.MODEL + ", can " + Link.CAN + ", car " + Hub.carName());
+        Log.i("setup", "package " + Link.PKG + ", model " + Link.MODEL + ", can " + Link.CAN + ", car " + Hub.carName()
+                + ", powertrain " + Hub.powertrain());
         Log.i("setup", "uid " + uid());
         for (String p : new String[]{"ro.build.product", "ro.build.product2", "ro.build.product3"}) {
             Log.i("setup", "prop " + p + " = " + prop(p));
