@@ -32,8 +32,17 @@ now, and the Walk-Away Lock switch.
 
 ## Install
 
-Install **Numen** from the NEMESIS store, or put `numen.link-1.9.0.zip` (from
-[Releases](../../releases)) on a USB stick and install it through NEMESIS.
+Easiest: open **NEMESIS Manager › Package Store** on the head unit and install **Numen**.
+
+From a USB stick:
+
+1. Download **`numen.link-1.9.1-USB.zip`** from [Releases](../../releases).
+2. Extract it onto the root of an empty FAT32 or exFAT stick. You should see `NEMESIS.data` and `numen.link-1.9.1.zip`,
+   not inside a folder. Don't extract the second zip.
+3. Plug the stick in with the head unit on, and choose **Yes** when NEMESIS asks to install.
+
+Seeing "Invalid package descriptor"? `numen.link-1.9.1.zip` itself was extracted onto the stick. Wipe the stick and use
+the USB zip instead.
 
 ## Pair your iPhone
 
@@ -70,6 +79,7 @@ WiCAN's) so the car only ever gets one lock.
 - A phone that just disappears while its signal is still strong (the Wi-Fi switching off, someone still in the car)
   doesn't lock the car.
 - Unlocking the car re-arms it.
+- While ccNC's Dog Mode is on it pauses: ccNC locks the car.
 - It needs wireless CarPlay. With a cable, Numen keeps using its own walk-away lock.
 
 The head unit stays on for a few minutes after you walk away, which is how it sees you go.

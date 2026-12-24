@@ -244,7 +244,7 @@ public final class MainActivity extends Activity {
     private String fakeLog() {
         StringBuilder sb = new StringBuilder();
         String[] lines = {
-                "12:00:01.102 I setup: package 1.9.0, model CEEV, can 250818, car IONIQ 6",
+                "12:00:01.102 I setup: package 1.9.1, model CEEV, can 250818, car IONIQ 6",
                 "12:00:01.105 I setup: uid 1000",
                 "12:00:01.210 I setup: wlan0 present",
                 "12:00:01.214 I setup: arp wlan0 192.168.43.7 flags 0x2",
