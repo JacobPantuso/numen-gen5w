@@ -6,13 +6,16 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * /data/nemesis/numen: car.json (the carId, made once) and phones.json (mode 0600: each phone's id, name, L and
  * last-seen time; at most MAX_PHONES, a phone with the same id replaces its entry). A file that can't be read is moved
- * aside (car.json.bad, phones.json.bad) and logged; the daemon goes on.
+ * aside (car.json.bad, phones.json.bad) and logged; the daemon goes on. whileoff: the ids of the phones whose Numen keeps
+ * its link while the car isn't in READY (protocol.md, whileOff), one a line; without the file no phone does.
  */
 final class Store {
     static final int MAX_PHONES = 4;
@@ -24,6 +27,8 @@ final class Store {
     private final byte[] carId;
     private List<Phone> phones = new ArrayList<Phone>();
     private long lastTouchSave;
+    private final Set<String> whileOff = new LinkedHashSet<String>();
+    private boolean whileOffSaved = true;
 
     /** one paired phone: id (base64, 16 bytes), name, the long-term key L, and when it last connected (ms) */
     static final class Phone {
@@ -55,6 +60,31 @@ final class Store {
                 phones = new ArrayList<Phone>();
                 aside(phoneFile, "phones.json", t);
             }
+        }
+        for (String l : Discovery.read(new File(dir, "whileoff").getPath()).split("\n")) if (phone(l.trim()) != null) whileOff.add(l.trim());
+    }
+
+    /** whether the phone's Numen said, the last time it subscribed, that it keeps its link while the car isn't in READY */
+    synchronized boolean whileOff(String id) {
+        return whileOff.contains(id);
+    }
+
+    synchronized boolean anyWhileOff() {
+        return !whileOff.isEmpty();
+    }
+
+    /** kept on disk: the daemon has to know before it connects, also after the head unit starts with the car off */
+    synchronized void setWhileOff(String id, boolean on) {
+        boolean changed = on ? phone(id) != null && whileOff.add(id) : whileOff.remove(id);
+        if (!changed && whileOffSaved) return;
+        StringBuilder sb = new StringBuilder();
+        for (String p : whileOff) sb.append(p).append('\n');
+        try {
+            writeAtomic(new File(dir, "whileoff"), sb.toString(), true);
+            whileOffSaved = true;
+        } catch (IOException e) {
+            whileOffSaved = false;   // tried again at the next subscribe
+            Log.w("store", "whileoff not saved: " + Log.describe(e));
         }
     }
 
@@ -153,6 +183,7 @@ final class Store {
         next.remove(old);
         save(next);
         phones = next;
+        setWhileOff(id, false);
         return true;
     }
 

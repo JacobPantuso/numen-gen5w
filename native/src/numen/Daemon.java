@@ -164,7 +164,7 @@ public final class Daemon {
         public void run() {
             try {
                 while (!stopped) {
-                    if (hub.wantsLink()) connectOnce();
+                    if (hub.wantsLink(ip)) connectOnce();
                     for (long slept = 0; slept < RETRY_MS && !stopped; slept += 250) sleep(250);
                 }
             } catch (Throwable t) {

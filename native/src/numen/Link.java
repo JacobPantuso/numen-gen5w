@@ -51,6 +51,8 @@ final class Link {
      */
     void run(InputStream in, OutputStream out, String peer, Socket sock) throws IOException {
         Hub.Pairing pairing = hub.pairing();
+        // false: made outside READY because some stored phone keeps its link there, which this one may not
+        boolean usual = pairing != null || hub.car.ready() != 0;
         byte[] carId = hub.store.carId();
         byte[] nc = Crypto.random(16);
         Map<String, Object> hello = new LinkedHashMap<String, Object>();
@@ -162,9 +164,10 @@ final class Link {
         }
         if (sock != null) sock.setSoTimeout((int) SESSION_MS);
         hub.connected(id, true);
-        hub.walkAway.phoneAt(peer);
+        // a phone that first links with the car off (a passenger's) isn't one whose leaving locks the car
+        if (usual) hub.walkAway.phoneAt(peer);
         try {
-            new Session(hub, ses, phone, out, peer, sock).run(in);
+            new Session(hub, ses, phone, out, peer, sock, usual).run(in);
         } finally {
             hub.connected(id, false);
         }
@@ -174,6 +177,7 @@ final class Link {
         List<Object> c = new ArrayList<Object>();
         c.addAll(hub.car.caps());
         if (hub.car.indicator() >= 0) c.add("condition");
+        c.add("whileOff");   // the link stays open outside READY for a phone that asks for it in subscribe
         c.add("dogMode");   // this package can report it; the field stays null until ccNC writes its file
         return c;
     }
@@ -279,6 +283,12 @@ final class Link {
         private volatile Snap snap = Snap.EMPTY;
         private volatile String endReason = "closed";
         private boolean subscribed, wasReady;
+        /** the phone keeps its link outside READY (subscribe's whileOff); until it subscribes, what it said last time */
+        private boolean whileOff;
+        /** connected in READY, with READY unread or while pairing was open, as without whileOff */
+        private final boolean usual;
+        /** the car was in READY on this link; the phone knows that it isn't any more */
+        private boolean sawReady, offSent;
         private String[] fields = GROUPS;
         private long minInterval = 1000, lastStatusAt, lastSent, summaryAt;
         private int statusCount;
@@ -289,8 +299,11 @@ final class Link {
 
         private final Socket sock;
 
-        Session(Hub hub, Wire.Session ses, Store.Phone phone, OutputStream out, String peer, Socket sock) throws IOException {
+        Session(Hub hub, Wire.Session ses, Store.Phone phone, OutputStream out, String peer, Socket sock,
+                boolean usual) throws IOException {
             this.hub = hub;
+            this.usual = usual;
+            this.whileOff = hub.store.whileOff(phone.id);
             this.sock = sock;
             this.ses = ses;
             this.phone = phone;
@@ -433,12 +446,27 @@ final class Link {
                     return;
                 }
                 Snap s = snap;
-                if (s.ready == 1) wasReady = true;
-                if (wasReady && s.ready == 0) {
+                if (s.ready == 1) wasReady = sawReady = true;
+                if (s.ready != 0) offSent = false;
+                if (whileOff && s.ready == 0) {
+                    releaseCharge("car left Ready");
+                    if (wasReady) Log.i("link", "car left Ready: " + phone.name + " stays connected");
+                    wasReady = false;
+                    if (!offSent) status(now, true, s, true);
+                    offSent = true;
+                } else if (wasReady && s.ready == 0) {
+                    hub.waitReady(peer);
                     releaseCharge("car left Ready");
                     Log.i("link", "car left Ready: conditioning released, shutdown ignition_off");
                     endWith("ignition_off");
                     endReason = "car left Ready";
+                    return;
+                } else if (subscribed && s.ready == 0 && (sawReady || !usual) && hub.pairing() == null) {
+                    // tried because a phone keeps its link outside READY, but this one's Numen doesn't (or no longer)
+                    hub.waitReady(peer);
+                    releaseCharge("car not in Ready");
+                    if (sawReady) endWith("ignition_off");
+                    endReason = "the car isn't in Ready, and this Numen connects only then";
                     return;
                 }
                 tickCharge(now);
@@ -475,9 +503,13 @@ final class Link {
                 }
                 lastStatusAt = 0;
                 fields = fieldList(o.get("fields"));
+                whileOff = Boolean.TRUE.equals(o.get("whileOff"));
+                hub.store.setWhileOff(phone.id, whileOff);
+                if (whileOff) hub.waitOver(peer);
                 Object mi = o.get("minIntervalMs");
                 if (mi instanceof Number) minInterval = Math.max(200, Math.min(60000, ((Number) mi).longValue()));
-                Log.i("link", "subscribed: " + fields.length + " groups (" + join(fields) + "), every " + minInterval + " ms");
+                Log.i("link", "subscribed: " + fields.length + " groups (" + join(fields) + "), every " + minInterval + " ms"
+                        + (whileOff ? ", also outside Ready" : ""));
                 status(now, false, snap, false);
             } else if ("condition".equals(t) || "condition_stop".equals(t)) {
                 String id = o.get("id") instanceof String ? (String) o.get("id") : null;

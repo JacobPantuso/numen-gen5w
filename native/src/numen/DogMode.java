@@ -6,8 +6,8 @@ import java.util.Map;
 /**
  * Dog Mode as ccNC runs it: read-only here. ccNC writes FILE the moment the owner taps Start, with the car still on:
  *   {"v":1,"state":"off"|"armed","setTempC":21.0,"id":"<new per run>","at":<elapsedRealtime ms>,"boot":"<boot_id>"}
- * Numen hears of it at once, because the link closes when the car leaves Ready; from there it follows the climate through
- * Bluelink. "armed" says that Dog Mode was started, never that the climate runs.
+ * Numen hears of it at once, because the link may close when the car leaves Ready (a Numen without whileOff) and does when
+ * the phone walks off with its owner; from there it follows the climate through Bluelink. "armed" says that Dog Mode was started, never that the climate runs.
  *
  * It is over when the file says off, when the file is from an earlier boot, or when the car was switched off and is back
  * in Ready, whatever the file still says. Ready stays 0 while the climate runs with the car off (checked on an IONIQ 6).

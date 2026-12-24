@@ -47,6 +47,7 @@ public final class Tests {
         pairExpiredStoredNotCounted();
         rateLimit();
         readyFalseReleases();
+        whileOff();
         chargerRenewalsLoggedOncePerMinute();
         badHandshakes();
         unknownPhone();
@@ -437,7 +438,7 @@ public final class Tests {
         Map<String, Object> hello = read(toPhone.in);
         check("hello: pair set, no phone field, the car's id and caps", "hello".equals(hello.get("t"))
                 && b64(pid).equals(hello.get("pair")) && !hello.containsKey("phone")
-                && b64(hub.store.carId()).equals(hello.get("car")) && hello.get("caps").toString().equals("[condition, dogMode]"));
+                && b64(hub.store.carId()).equals(hello.get("car")) && hello.get("caps").toString().equals("[condition, whileOff, dogMode]"));
         byte[] np = Crypto.random(16);
         byte[] phoneId = Crypto.random(16);
         byte[] nc = unb64(hello.get("nc"));
@@ -889,6 +890,121 @@ public final class Tests {
         t[0].join(5000);
         check("car left Ready: the phone's request was released: " + cond.calls, hasCall(cond.calls, "REL", "rf1"));
         check("and the release comes after the REQ", indexOfCall(cond.calls, "REL", "rf1") > indexOfCall(cond.calls, "REQ", "rf1"));
+    }
+
+    /** whileOff: the link stays when the car leaves READY, and the daemon connects outside READY only for such a phone */
+    static void whileOff() throws Exception {
+        File dir = newDir();
+        FakeCar car = new FakeCar();
+        FakeCond cond = new FakeCond();
+        Hub hub = hub(dir, car, cond);
+        byte[] phoneId = Crypto.random(16), L = Crypto.random(32);
+        hub.store.put(new Store.Phone(b64(phoneId), "p", L, T));
+        car.ready = 0;
+        check("whileOff: outside READY no phone is tried before one asks", !hub.wantsLink("a"));
+        car.ready = 1;
+        check("whileOff: in READY every phone is tried", hub.wantsLink("a"));
+        Pipe toPhone = new Pipe(), toHu = new Pipe();
+        Thread[] t = new Thread[1];
+        Wire.Session ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "subscribe", "fields", Arrays.<Object>asList("soc", "body"), "minIntervalMs", 60000, "whileOff", true));
+        sendS(ses, toHu.out, map("t", "condition", "id", "wo1", "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        settle();
+        Thread.sleep(1500);
+        car.ready = 0;
+        Map<String, Object> off = readUntil(ses, toPhone, "status", "ready", Boolean.FALSE);
+        check("whileOff: leaving READY sends the full status at once, inside the interval: " + Json.write(off),
+                off.containsKey("gear") && off.containsKey("soc") && off.containsKey("body"));
+        check("whileOff: and releases the conditioning: " + cond.calls, hasCall(cond.calls, "REL", "wo1"));
+        sendS(ses, toHu.out, map("t", "condition", "id", "wo2", "mode", "now", "etaSec", 600, "distanceM", 10000, "leaseSec", 600));
+        check("whileOff: condition is refused with not_ready", "not_ready".equals(readUntil(ses, toPhone, "error", null, null).get("code")));
+        hub.bodyChanged();
+        sendS(ses, toHu.out, map("t", "ping"));
+        check("whileOff: the link stays open", "pong".equals(readUntil(ses, toPhone, "pong", null, null).get("t")) && t[0].isAlive());
+        check("whileOff: the daemon tries phones outside READY now", hub.wantsLink("a"));
+        check("whileOff: remembered over a restart", new Store(dir).whileOff(b64(phoneId)));
+        hub.shutdown("head_unit_off");
+        check("whileOff: the head unit going down still says so",
+                "head_unit_off".equals(readUntil(ses, toPhone, "shutdown", null, null).get("reason")));
+        toHu.out.close();
+        t[0].join(5000);
+
+        // connected outside READY from the start, by a phone known to keep its link
+        hub = hub(dir, car, cond);
+        toPhone = new Pipe();
+        toHu = new Pipe();
+        ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "subscribe", "whileOff", true));
+        Map<String, Object> first = readUntil(ses, toPhone, "status", "ready", Boolean.FALSE);
+        Thread.sleep(1500);
+        check("whileOff: connects and stays outside READY: " + Json.write(first), t[0].isAlive());
+        // the same phone with an older Numen: closed, and left alone until READY
+        sendS(ses, toHu.out, map("t", "subscribe"));
+        t[0].join(5000);
+        check("without whileOff outside READY: closed after subscribe", !t[0].isAlive());
+        check("and no longer remembered, no phone tried", !hub.store.anyWhileOff() && !hub.wantsLink("a"));
+
+        // two phones, only one keeps its link: the other's address waits for READY
+        byte[] other = Crypto.random(16);
+        hub.store.put(new Store.Phone(b64(other), "q", L, T));
+        hub.store.setWhileOff(b64(other), true);
+        hub.waitReady("a");
+        check("mixed phones: only the address that doesn't keep its link waits", !hub.wantsLink("a") && hub.wantsLink("b"));
+        car.ready = 1;
+        check("mixed phones: READY tries it again", hub.wantsLink("a"));
+        car.ready = 0;
+        check("mixed phones: and READY cleared the wait", hub.wantsLink("a"));
+        hub.waitReady("a");
+        car.ready = -1;
+        hub.wantsLink("a");
+        car.ready = 0;
+        check("mixed phones: an unread READY doesn't end the wait", !hub.wantsLink("a"));
+        // a second phone without whileOff, connected in READY: ignition_off, and its address (test) waits
+        car.ready = 1;
+        toPhone = new Pipe();
+        toHu = new Pipe();
+        ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "subscribe"));
+        settle();
+        Thread.sleep(1500);
+        car.ready = 0;
+        check("mixed phones: the one without whileOff gets ignition_off",
+                "ignition_off".equals(readUntil(ses, toPhone, "shutdown", null, null).get("reason")));
+        t[0].join(5000);
+        String at = hub.wantsLink("test") ? "peer" : "test";
+        check("mixed phones: and its address waits for READY", !hub.wantsLink(at));
+        // the same address, its Numen updated through the pairing screen
+        hub.openPairing();
+        toPhone = new Pipe();
+        toHu = new Pipe();
+        ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "subscribe", "whileOff", true));
+        settle();
+        hub.cancelPairing();
+        check("updated phone: its address waits no more", hub.wantsLink(at) && t[0].isAlive());
+        // back to one without, on a link that was in READY: told ignition_off, not just cut
+        car.ready = 1;
+        Thread.sleep(1500);
+        car.ready = 0;
+        Thread.sleep(1500);
+        sendS(ses, toHu.out, map("t", "subscribe"));
+        check("whileOff taken back outside READY: ignition_off",
+                "ignition_off".equals(readUntil(ses, toPhone, "shutdown", null, null).get("reason")));
+        t[0].join(5000);
+        // no whileOff, READY unread at connect, then 0: stays, as before 1.9.1
+        car.ready = -1;
+        toPhone = new Pipe();
+        toHu = new Pipe();
+        ses = connectStoredPhone(hub, phoneId, L, toPhone, toHu, t);
+        sendS(ses, toHu.out, map("t", "subscribe"));
+        settle();
+        car.ready = 0;
+        Thread.sleep(1800);
+        check("without whileOff, READY unread and then 0: the link stays", t[0].isAlive());
+        toHu.out.close();
+        t[0].join(5000);
+        hub.store.remove(b64(other));
+        check("a removed phone is forgotten here too", !new Store(dir).anyWhileOff());
     }
 
     /** review: a charger's renewals (every 5 s) are logged once a minute; every renewal is still sent */

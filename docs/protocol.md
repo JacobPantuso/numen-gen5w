@@ -43,7 +43,7 @@ Numen scans it, starts listening and waits for the daemon (which retries every 3
 ## Handshake
 
 1. Head unit → phone, `hello`:
-   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.9.0","model":"CEEV","can":"250818","name":"IONIQ 6","powertrain":"ev","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip","dogMode"]}`
+   `{"t":"hello","v":1,"car":"<b64 carId>","pair":"<b64 pairId>"|null,"nc":"<b64 16 bytes>","pkg":"1.9.1","model":"CEEV","can":"250818","name":"IONIQ 6","powertrain":"ev","caps":["soc","packTemp","range","charging","body","occupancy","condition","energy","trip","whileOff","dogMode"]}`
    `pair` is set only while pairing is open. `caps` lists only what this car can read right now.
    `pkg` is the package version, `model` and `can` the model code and firmware date from the unit's firmware name, `name`
    the car's name from that model code (`"Your car"` for a code the package doesn't know).
@@ -73,7 +73,9 @@ Failed `auth`: 5 within 10 minutes pauses pairing for 10 minutes (`pair_paused`)
 ## Session messages (JSON inside session frames)
 
 Phone → head unit:
-- `{"t":"subscribe","fields":["soc","packTemp","range","charging","body","occupancy","condition"],"minIntervalMs":1000}`
+- `{"t":"subscribe","fields":["soc","packTemp","range","charging","body","occupancy","condition"],"minIntervalMs":1000,"whileOff":true}`
+  `whileOff` (cap `whileOff`, numen.link 1.9.1 and later; left out = false): this Numen keeps its link while the car isn't
+  in Ready. See "Outside Ready". An older head unit ignores it and sends `ignition_off`.
 - `{"t":"condition","id":"<uuid>","mode":"now"|"charger","etaSec":1200,"distanceM":38000,"leaseSec":600}`
   `leaseSec` ≤ 1800, `etaSec` ≤ 14400. The request ends when its lease ends, whatever the ETA; renew by sending the same
   id again. `charger`: the package counts `etaSec` down itself. Sending a new id replaces the phone's previous request
@@ -112,16 +114,16 @@ Head unit → phone:
     A door, lock or window change is sent at once, not held to `minIntervalMs` (numen.link 1.5.1 and later).
   - `dogMode`: `{"state":"off"|"armed","setTempC":21.0|null,"id":"<id per run>"|null}` (cap `dogMode`, numen.link 1.9.0 and
     later). ccNC's Dog Mode, read-only, from the file ccNC writes (native/src/numen/DogMode.java). null: ccNC has written
-    nothing (it may not have Dog Mode). `armed`: the owner tapped Start, sent at once while the car is still on (the link
-    closes when it leaves Ready); it does not say that the climate runs. `setTempC` and `id` are null when off.
-    `off`: cancelled, over, or the car was switched off and is back in Ready. Only `off` ends a run, and it is heard on
-    the next connection. The same `id` can come again for the same run; a new run has a new one.
+    nothing (it may not have Dog Mode). `armed`: the owner tapped Start, sent at once while the car is still on (without
+    `whileOff` the link closes when it leaves Ready); it does not say that the climate runs. `setTempC` and `id` are null when off.
+    `off`: cancelled, over, or the car was switched off and is back in Ready. Only `off` ends a run; it is heard at
+    once on an open link, else on the next connection. The same `id` can come again for the same run; a new run has a new one.
     The head unit's walk-away lock stands down while armed; `body.walkAwayLock` keeps saying the owner's setting.
   - `occupancy`: `{"driverBelt":bool,"passengerSeat":bool,"rearSeats":bool}`
   - `condition`: `{"state":"off"|"waiting"|"requested"|"active"|"timed_out"|"ended","source":"apple_maps"|"android_auto"|"numen"|null,"leaseEndsSec":int|null}`
 - `{"t":"pong"}`
 - `{"t":"shutdown","reason":"ignition_off"|"head_unit_off"}`: sent right after a final full `status` when the car
-  leaves Ready or the head unit starts shutting down. `head_unit_off` is best effort (the unit may power off first);
+  leaves Ready (`ignition_off`, only to a phone without `whileOff`) or the head unit starts shutting down. `head_unit_off` is best effort (the unit may power off first);
   the phone must not rely on it. When the car leaves Ready the head unit releases all of that phone's requests.
 - Rate limit: at most 6 `condition` / `condition_stop` per phone per minute; more → `rate_limited`.
 - `{"t":"error","code":"...","id":"<request id>"|null}`: `condition_unavailable` (the head unit couldn't take the request, e.g. while it shuts down),
@@ -130,6 +132,19 @@ Head unit → phone:
 
 Heartbeat: the head unit sends something (`status` or `pong`) at least every **5 s**. Numen treats **15 s** of silence
 as the head unit gone and falls back to its adapters.
+
+## Outside Ready
+
+With `whileOff` in its last `subscribe` (numen.link 1.9.1 and later; the head unit remembers it per phone, also over a restart):
+- The head unit connects whenever it is on and CarPlay is up, whatever Ready reads.
+- When the car leaves Ready it releases the phone's conditioning, sends a full `status` with `ready` false at once (not held
+  to `minIntervalMs`), and the link stays open. No `shutdown` is sent: `ready` going to false is the car being switched off.
+- Status goes on as before. A group the car stops reading goes `null`. `condition` is answered `not_ready`.
+- `shutdown` comes only as `head_unit_off`, best effort; the link also just ends when CarPlay does.
+
+Without `whileOff`: connected only in Ready (or while pairing is open, or while the car can't be read yet), and leaving Ready sends `ignition_off` and closes.
+With phones of both kinds stored, one without it may be connected once outside Ready and closed right after its `subscribe`.
+The first connection with a Numen that has `whileOff` is made in Ready or by pairing; from then on Ready isn't needed.
 
 ## What the link never does
 

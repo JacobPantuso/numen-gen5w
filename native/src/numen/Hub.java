@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.Map;
 
 /** What the link and the control socket share: the store, the car, the conditioning socket, pairing and the auth guard. */
@@ -156,11 +158,32 @@ final class Hub {
         return paused(clock.now());
     }
 
-    /** whether the daemon should try phones now: a pairing is open, or the car is not known to be off */
-    boolean wantsLink() {
+    /** the addresses whose Numen doesn't keep a link while the car isn't in READY: left alone until it is again */
+    private final Set<String> waitReady = new HashSet<String>();
+
+    synchronized void waitReady(String ip) {
+        waitReady.add(ip);
+    }
+
+    /** the phone at ip keeps its link outside READY after all (its Numen was updated, or another phone has the address) */
+    synchronized void waitOver(String ip) {
+        waitReady.remove(ip);
+    }
+
+    /**
+     * Whether the daemon should try the phone at ip now: a pairing is open, the car is not known to be out of READY, or a
+     * phone is stored whose Numen keeps its link outside READY (whileOff). Which phone is at an address is only known once
+     * it answers, so another one may be tried once; it then waits for READY.
+     */
+    boolean wantsLink(String ip) {
         if (closing) return false;
         if (pairing() != null) return true;
-        return !store.phones().isEmpty() && car.ready() != 0;
+        if (store.phones().isEmpty()) return false;
+        int ready = car.ready();
+        synchronized (this) {
+            if (ready == 1) waitReady.clear();   // not on an unread one: a phone told ignition_off stays alone
+            return ready != 0 || (store.anyWhileOff() && !waitReady.contains(ip));
+        }
     }
 
     /**
