@@ -36,12 +36,12 @@ Easiest: open **NEMESIS Manager › Package Store** on the head unit and install
 
 From a USB stick:
 
-1. Download **`numen.link-1.9.1-USB.zip`** from [Releases](../../releases).
-2. Extract it onto the root of an empty FAT32 or exFAT stick. You should see `NEMESIS.data` and `numen.link-1.9.1.zip`,
+1. Download **`numen.link-1.9.2-USB.zip`** from [Releases](../../releases).
+2. Extract it onto the root of an empty FAT32 or exFAT stick. You should see `NEMESIS.data` and `numen.link-1.9.2.zip`,
    not inside a folder. Don't extract the second zip.
 3. Plug the stick in with the head unit on, and choose **Yes** when NEMESIS asks to install.
 
-Seeing "Invalid package descriptor"? `numen.link-1.9.1.zip` itself was extracted onto the stick. Wipe the stick and use
+Seeing "Invalid package descriptor"? `numen.link-1.9.2.zip` itself was extracted onto the stick. Wipe the stick and use
 the USB zip instead.
 
 ## Pair your iPhone

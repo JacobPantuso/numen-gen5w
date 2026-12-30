@@ -74,7 +74,7 @@ Copy `app/build/Numen.apk` to `app/Numen.apk` before packaging (NEMESIS.data's `
 
 Needs no other package. Battery warming is `Warm`: the car's own navigation calls on the HEV service, by reflection from the
 daemon (root). It starts only while the car's indicator is off and stops only what it started (EV Routing 1.3.2 also starts only while it is
-off), so EV Routing and the car's navigation keep their own warming. Gap, both ways: a start in its first 2 min (indicator not
+off), so EV Routing and the car's navigation keep their own warming. Gap, both ways: a start in its first 7 min (indicator not
 on yet) looks idle, so both may start and the first to stop ends it for both; each starts again on its next check.
 The daemon sends no other car write.
 

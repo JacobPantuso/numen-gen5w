@@ -17,7 +17,7 @@ import java.util.Set;
  * Other sources (the car's navigation, EV Routing for Apple Maps or Google Maps) make the same calls. This class only
  * starts when the car's indicator is off and only stops what it started: while another source is warming, a request
  * waits ("active", no source) and starts if that ends while its lease stands.
- * Gap, both ways (EV Routing 1.3.2 also starts only while the indicator is off): a source that started in the last 2 min
+ * Gap, both ways (EV Routing 1.3.2 also starts only while the indicator is off): a source that started in the last 7 min
  * whose indicator is not on yet looks idle, so both may start, and the one that stops first stops the car for both.
  * EV Routing starts again on its next check; this class, seeing the indicator go off, starts once more before it takes
  * that as the car ending it.
@@ -44,7 +44,8 @@ final class Warm implements Cond {
 
     static final int KM_MAX = 2046, MIN_MAX = 1022, KM_OFF = 2047, MIN_OFF = 1023;
     static final int READY = 1, SETTING_ON = 2, MAX_LEASE_SEC = 1800;
-    static final long KEEP_MS = 5000, ACTIVATION_MS = 2 * 60000, TICK_MS = 3000;
+    // an EV6 can take 5 min to turn its indicator on; stopping sooner cancels a start that was still coming
+    static final long KEEP_MS = 5000, ACTIVATION_MS = 7 * 60000, TICK_MS = 3000;
     static final String SOURCE = "numen";
 
     static final class Request {

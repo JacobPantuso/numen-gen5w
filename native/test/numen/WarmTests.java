@@ -100,13 +100,16 @@ final class WarmTests {
         w.request("p.g", 10, 10, 600);
         Tests.check("warm: a new id starts again", count(h.calls, "station 2,3") == 1);
 
-        // no activation in 2 min: timed_out
+        // a slow car (EV6: up to 5 min) is left to start; no activation in 7 min: timed_out
         h = new Hw();
         w = new Warm(h);
         w.request("p.h", 10, 10, 600);
-        h.now += Warm.ACTIVATION_MS;
+        h.now += 5 * 60000;
         w.tick();
-        Tests.check("warm: no indicator in 2 min -> timed_out and stopped", w.state().startsWith("STATE timed_out") && count(h.calls, "station 0,0") == 1);
+        Tests.check("warm: no indicator after 5 min -> still waiting, no stop", w.state().startsWith("STATE waiting numen") && count(h.calls, "station 0,0") == 0);
+        h.now += Warm.ACTIVATION_MS - 5 * 60000;
+        w.tick();
+        Tests.check("warm: no indicator in 7 min -> timed_out and stopped", w.state().startsWith("STATE timed_out") && count(h.calls, "station 0,0") == 1);
 
         // not ready / setting off: no car call, waiting
         h = new Hw();
