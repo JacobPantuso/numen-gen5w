@@ -22,6 +22,32 @@ inputs and the outputs of this code, for the iOS side to check against.
 - A corrupt `phones.json` or `car.json` is moved aside (`.bad`) and logged; the daemon goes on.
 - Condition ids are per phone: the car sees `<4 bytes of phoneId>.<id>`. A charger request's lease never outlives the phone's.
 
+## Under HMG-API
+
+`hmgapi/` packs the same jar, signal tool and app as an HMG-API mod, `numen-link` (HMG-API 2.0.0-beta.1 or later; no hooks,
+so no hook map is needed). `Platform` tells the two apart by HMG-API's service environment. What differs:
+
+- **Data:** `HMGAPI_DATA` (`/data/hmgapi/run/numen-link/daemon`) instead of `/data/nemesis/numen`. Removing the mod
+  deletes it, the pairings included.
+- **Hotspot:** HMG-API can run the phones' hotspot on its own interface beside the car's Wi-Fi client (its default on
+  tcc803x head units). `Platform.hotspot` reads which from `/data/hmgapi/public/ap2.json`; wlan0 is then the owner's home
+  network and isn't searched.
+- **Battery warming:** `HmgCond` sends HMG-API's `conditioning` command, shared with other mods, instead of `Warm`'s car
+  calls. The owner allows it once in HMG-API's app; until then a request is answered `condition_unavailable`. A charger is
+  an `auto-start`: HMG-API refuses those after a stop by hand or a start that timed out, until the next Precondition Now.
+- **Who asks:** hmgapid takes any root caller as the owner (`-`): no permission asked, and the start isn't the mod's. It knows
+  a mod's service that isn't root by its session, so the daemon runs it as the system user (`numen-rssi --as-system`).
+- **A start it lost sight of** (daemon restarted, or no answer in time) is looked for with `status` and stopped, after a
+  minute for the phone to ask again when the daemon was restarted.
+- **After Precondition Now ends**, also by Numen's own stop, HMG-API refuses `auto-start` until the next `start`.
+- **Home Wi-Fi without the second hotspot** makes wlan0 a client while parked: `Platform.hotspot` is then `none`, so the home
+  network isn't searched and its router's signal isn't read. Walk-Away Lock doesn't count that as the phone leaving, and waits
+  15 s instead of 5 before a phone that stopped answering counts as gone.
+- **Walk-Away Lock** still calls `BCMManager.lockDoor` itself: HMG-API has no door lock command.
+
+`HMGAPI_SRC=<checkout> HMGAPI_KEY=<key> hmgapi/build.sh` writes `hmgapi/dist/numen-link-<version>.zip`. Every version must
+be signed with the same key. Keep it out of the repo.
+
 ## numen.ctl (the screen's commands, one per connection)
 
 `PAIR_OPEN` (the QR payload, or `ERR full|paused`), `PAIR_CANCEL`, `PHONES` (JSON, with `connected`), `REMOVE <id>`,
@@ -51,7 +77,7 @@ under `dogmode`.
 ## First setup logs
 
 The first lines after the service starts are the setup report: package, model, CAN, uid, the `ro.build.product*` properties,
-whether `wlan0` exists, the wlan0 ARP addresses (no hardware addresses), the warming state, and every car read with its raw
+whether the hotspot's interface exists, its ARP addresses (no hardware addresses), the warming state, and every car read with its raw
 value or its exception. Then discovery, connect results, hello, auth results (with the reason), pairing opened, closed, expired
 and failed, phones stored, replaced and removed (name and six characters of the id), every condition request and its
 reply, every warming start, stop and car refusal (tag `warm`), and a status summary each minute. Keys, MACs, nonces and the QR payload are never logged.

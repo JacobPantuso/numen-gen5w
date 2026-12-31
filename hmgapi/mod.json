@@ -1,0 +1,12 @@
+{
+  "id": "numen-link",
+  "name": "Numen",
+  "version": "1.9.2-beta.1",
+  "hmgapi": ">=2.0.0-beta.1",
+  "description": "Connects the Numen iPhone app to this car.",
+  "repo": "https://github.com/JacobPantuso/numen-gen5w",
+  "apps": [{"apk": "apps/Numen.apk", "package": "com.nemesis.numen"}],
+  "services": [{"name": "daemon", "script": "svc/numen.sh", "user": "root", "restart": true, "priority": "normal"}],
+  "vehicle": {"commands": ["conditioning"]},
+  "provides": {"launcher": [{"package": "com.nemesis.numen", "class": "com.nemesis.numen.MainActivity", "title": "Numen"}]}
+}

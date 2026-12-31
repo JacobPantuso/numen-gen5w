@@ -77,7 +77,7 @@ final class Warm implements Cond {
         this.car = car;
     }
 
-    public String request(String id, int km, int min, int leaseSec) {
+    public String request(String id, boolean auto, int km, int min, int leaseSec) {
         if (id == null || !validName(id) || km < 0 || min < 0 || leaseSec < 1 || leaseSec > MAX_LEASE_SEC) {
             return "ERR bad_request";
         }
@@ -115,7 +115,7 @@ final class Warm implements Cond {
     }
 
     /** the daemon is ending: stop what this started */
-    synchronized void close() {
+    public synchronized void close() {
         closed = true;
         requests.clear();
         if (timer != null) timer.interrupt();

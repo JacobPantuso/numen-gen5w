@@ -597,7 +597,7 @@ final class Link {
             int lease = (int) Math.max(1, Math.min(MAX_LEASE_SEC, leftMs / 1000));
             String reply;
             try {
-                reply = hub.cond.request(c.key, km, min, lease);
+                reply = hub.cond.request(c.key, "charger".equals(c.mode), km, min, lease);
             } catch (IOException e) {
                 reply = "ERR " + Log.describe(e);
             }

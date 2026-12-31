@@ -44,6 +44,24 @@ From a USB stick:
 Seeing "Invalid package descriptor"? `numen.link-1.9.2.zip` itself was extracted onto the stick. Wipe the stick and use
 the USB zip instead.
 
+### HMG-API (beta)
+
+For head units on HMG-API 2.0.0-beta.1 or later. HMG-API 2.0 can't be installed alongside NEMESIS, so use this or the
+NEMESIS package, not both.
+
+1. Download **`numen-link-1.9.2-beta.1.zip`** from [Releases](../../releases). Don't extract it.
+2. Put it in a folder named `HMGAPI/updates` on a USB stick, and plug the stick in.
+3. On the head unit, open **HMG-API › Get mods › Check the USB stick** and tap **Numen**. HMG-API warns that the author
+   isn't on its trusted list yet.
+4. Tap **Apply changes**, and allow **conditioning** for Numen. Without it Numen can't precondition the battery.
+5. Pair your iPhone as below, even if it was paired under NEMESIS.
+
+The Numen tile in the app menu needs HMG-API to know your car's software version (its Supported cars page).
+
+Preconditioning follows HMG-API's rules: it waits up to 5 minutes for an EV6 to start warming and 2 minutes for other cars.
+After Precondition Now ends, or if the car didn't start warming, preconditioning for a charger waits until you use
+Precondition Now again.
+
 ## Pair your iPhone
 
 1. Open **Numen** on the head unit and tap **Pair New Phone**. A QR code shows for 2 minutes.

@@ -9,11 +9,11 @@ import java.util.List;
 
 /**
  * The phone's address. Wired CarPlay first: the head unit is then a USB network adapter to the phone (ncm0), with IPv6
- * link-local addresses only, and the phone is ncm0's one neighbour. Else Wi-Fi: /proc/net/arp entries on wlan0 (complete,
- * not all-zero), else dnsmasq's lease file. A wired phone may be on the car's Wi-Fi too; one link to it is enough.
+ * link-local addresses only, and the phone is ncm0's one neighbour. Else Wi-Fi: /proc/net/arp entries on the
+ * hotspot's interface (Platform.hotspot; complete, not all-zero), else dnsmasq's lease file. A wired phone may be on the car's Wi-Fi too; one link to it is enough.
  */
 final class Discovery {
-    static final String ARP = "/proc/net/arp", DEV = "wlan0", WIRED = "ncm0";
+    static final String ARP = "/proc/net/arp", WIRED = "ncm0";
     /** the dnsmasq lease file: its path on the head unit is not yet confirmed (see the report) */
     static final String LEASES = "/data/misc/dhcp/dnsmasq.leases";
 
@@ -27,8 +27,10 @@ final class Discovery {
     static List<String> neighbours(boolean pairing) {
         List<String> cable = wired();
         if (!cable.isEmpty() && !pairing) return cable;
-        List<String> ips = parseArp(read(ARP));
-        if (ips.isEmpty()) ips = parseLeases(read(LEASES));
+        String dev = Platform.hotspot();
+        List<String> ips = parseArp(read(ARP), dev);
+        // the lease file is the car's own hotspot's
+        if (ips.isEmpty() && dev.equals(Platform.WLAN)) ips = parseLeases(read(LEASES));
         List<String> all = new ArrayList<String>(cable);
         all.addAll(ips);
         return all;
@@ -86,23 +88,24 @@ final class Discovery {
         return ips;
     }
 
-    /** the setup report's view of the table: the wlan0 addresses and their flags (hardware addresses are not logged) */
+    /** the setup report's view of the table: the hotspot's addresses and their flags (hardware addresses are not logged) */
     static List<String> wlanReport() {
         List<String> out = new ArrayList<String>();
+        String dev = Platform.hotspot();
         for (String line : read(ARP).split("\n")) {
             String[] f = line.trim().split("\\s+");
-            if (f.length < 6 || !f[5].equals(DEV) || f[0].equals("IP")) continue;
+            if (f.length < 6 || !f[5].equals(dev) || f[0].equals("IP")) continue;
             out.add(f[0] + " flags " + f[2] + (f[2].equals("0x0") || f[3].equals("00:00:00:00:00:00") ? " (incomplete)" : ""));
         }
         return out;
     }
 
-    /** lines: IP HW-type Flags HW-address Mask Device; keeps wlan0 entries with flags set and a real address */
-    static List<String> parseArp(String text) {
+    /** lines: IP HW-type Flags HW-address Mask Device; keeps dev's entries with flags set and a real address */
+    static List<String> parseArp(String text, String dev) {
         List<String> ips = new ArrayList<String>();
         for (String line : text.split("\n")) {
             String[] f = line.trim().split("\\s+");
-            if (f.length < 6 || !f[5].equals(DEV)) continue;
+            if (f.length < 6 || !f[5].equals(dev)) continue;
             if (f[2].equals("0x0") || f[3].equals("00:00:00:00:00:00")) continue;
             if (!f[0].equals("IP") && !ips.contains(f[0])) ips.add(f[0]);
         }

@@ -23,7 +23,7 @@ import java.util.TreeSet;
 public final class Daemon {
     static final int PORT = 47620, MAX_PEERS = 4;
     static final long RETRY_MS = 3000, CONNECT_MS = 2000;
-    static final String DIR = "/data/nemesis/numen";
+    static final String DIR = Platform.DIR;
 
     /** the link threads by address; guarded by itself */
     private static final Map<String, Peer> peers = new HashMap<String, Peer>();
@@ -43,10 +43,16 @@ public final class Daemon {
         run();
     }
 
+    private static Cond hmgCond() {
+        HmgCond c = new HmgCond(new HmgCond.Hmgapid(), Platform.MOD);
+        c.resume();
+        return c;
+    }
+
     static void run() throws IOException {
         Managers.start();
         Car.Reflect car = new Car.Reflect();
-        final Warm warm = new Warm(new Warm.Reflect(car));
+        final Cond warm = Platform.HMG ? hmgCond() : new Warm(new Warm.Reflect(car));
         final Hub hub = new Hub(new Store(new File(DIR)), car, warm, new Hub.Clock() {
             public long now() {
                 return System.currentTimeMillis();
@@ -62,7 +68,7 @@ public final class Daemon {
                 hub.bodyChanged();
             }
         };
-        Log.i("daemon", "started");
+        Log.i("daemon", "started" + (Platform.HMG ? " under HMG-API" : ""));
         setup(hub);
         try {
             CtlSocket.start(hub);
@@ -245,10 +251,10 @@ public final class Daemon {
         for (String p : new String[]{"ro.build.product", "ro.build.product2", "ro.build.product3"}) {
             Log.i("setup", "prop " + p + " = " + prop(p));
         }
-        Log.i("setup", "wlan0 " + (new File("/sys/class/net/wlan0").exists() ? "present" : "absent"));
+        Log.i("setup", Platform.hotspot() + " " + (new File("/sys/class/net/" + Platform.hotspot()).exists() ? "present" : "absent"));
         List<String> arp = Discovery.wlanReport();
-        if (arp.isEmpty()) Log.i("setup", "arp wlan0: no complete entries");
-        for (String line : arp) Log.i("setup", "arp wlan0 " + line);
+        if (arp.isEmpty()) Log.i("setup", "arp " + Platform.hotspot() + ": no complete entries");
+        for (String line : arp) Log.i("setup", "arp " + Platform.hotspot() + " " + line);
         String warming = hub.condState();   // through the hub, so FEATURES dates the state from here
         if (warming.startsWith("ERR ")) Log.w("setup", "warming state: " + warming.substring(4));
         else Log.i("setup", "warming " + warming);

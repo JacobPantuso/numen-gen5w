@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * /data/nemesis/numen: car.json (the carId, made once) and phones.json (mode 0600: each phone's id, name, L and
+ * Platform.DIR: car.json (the carId, made once) and phones.json (mode 0600: each phone's id, name, L and
  * last-seen time; at most MAX_PHONES, a phone with the same id replaces its entry). A file that can't be read is moved
  * aside (car.json.bad, phones.json.bad) and logged; the daemon goes on. whileoff: the ids of the phones whose Numen keeps
  * its link while the car isn't in READY (protocol.md, whileOff), one a line; without the file no phone does.

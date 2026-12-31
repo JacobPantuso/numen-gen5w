@@ -38,6 +38,10 @@ final class WalkAway {
     static final int LINE_DEFAULT = -70, LINE_MIN = -95, LINE_MAX = -40, QUICK_DB = 6, NEAR_DB = 10, FALL_DB = 8;
     static final float SMOOTHING = 0.6f;
 
+    /** HMG-API can turn the hotspot off itself (home Wi-Fi); longer than that takes to show, so it isn't the phone leaving */
+    static final long GONE_HMG_MS = 15000;
+    long goneMs = Platform.HMG ? GONE_HMG_MS : GONE_MS;
+
     /** what tick() reads: the car, the phones, and the time */
     static final class Inputs {
         int ready;          // 1, 0, -1 unknown
@@ -304,7 +308,7 @@ final class WalkAway {
         } else {
             // no signal: away() decides by the last smoothed value whether going quiet counts
             belowSince = quickSince = 0;
-            if (in.present == 1) goneSince = 0;
+            if (in.present != 0) goneSince = 0;   // -1: no phone or no hotspot to look on, which says nothing about leaving
             else if (goneSince == 0) goneSince = in.now;
         }
     }
@@ -322,7 +326,7 @@ final class WalkAway {
                 state("phone_lost_near");
                 return null;
             }
-            if (now - Math.max(goneSince, shutAt) >= GONE_MS) {
+            if (now - Math.max(goneSince, shutAt) >= goneMs) {
                 return "phone gone " + (now - goneSince) / 1000 + " s after a weak " + Math.round(smoothed) + " dBm";
             }
         }
@@ -390,11 +394,11 @@ final class WalkAway {
         }
     }
 
-    /** the hardware address of ip on wlan0 from the ARP table, or null */
-    static String mac(String ip) {
+    /** the hardware address of ip on the hotspot's interface from the ARP table, or null */
+    static String mac(String ip, String dev) {
         for (String l : Discovery.read(Discovery.ARP).split("\n")) {
             String[] f = l.trim().split("\\s+");
-            if (f.length >= 6 && f[0].equals(ip) && f[5].equals(Discovery.DEV) && !f[3].equals("00:00:00:00:00:00")) return f[3];
+            if (f.length >= 6 && f[0].equals(ip) && f[5].equals(dev) && !f[3].equals("00:00:00:00:00:00")) return f[3];
         }
         return null;
     }
@@ -434,17 +438,20 @@ final class WalkAway {
                         // the phones are read only while it can matter: on and the car off
                         if (enabled && in.ready == 0) {
                             List<String> ips = phones();
+                            String dev = Platform.hotspot();
                             List<String> macs = new ArrayList<String>();
+                            if (dev.equals(Platform.NONE)) ips.clear();   // HMG-API turned the hotspot off: present stays unknown
                             if (!ips.isEmpty()) in.present = 0;
                             for (String ip : ips) {
                                 // the ping makes the phone send, so the access point's signal for it is fresh
                                 if (ping(ip)) in.present = 1;
-                                String m = mac(ip);
+                                String m = mac(ip, dev);
                                 if (m != null) macs.add(m);
                             }
                             if (RSSI != null && !macs.isEmpty()) {
                                 List<String> cmd = new ArrayList<String>();
                                 cmd.add(RSSI);
+                                if (!dev.equals(Platform.WLAN)) cmd.add("-i" + dev);
                                 cmd.addAll(macs);
                                 StringBuilder out = new StringBuilder();
                                 if (WalkAway.run(cmd.toArray(new String[0]), out) == 0) in.signal = strongest(out.toString());

@@ -59,6 +59,7 @@ public final class Tests {
         control();
         carValues();
         WarmTests.run();
+        HmgTests.run();
         controlUids();
         System.out.println(fails == 0 ? "all " + checks + " checks passed" : fails + " of " + checks + " FAILED");
         if (fails != 0) System.exit(1);
@@ -89,7 +90,7 @@ public final class Tests {
         String state = "STATE off - -1";
         String reply = "OK";
 
-        public String request(String id, int km, int min, int leaseSec) throws IOException {
+        public String request(String id, boolean auto, int km, int min, int leaseSec) throws IOException {
             if (missing) throw new IOException("no socket");
             calls.add("REQ " + id + " " + km + " " + min + " " + leaseSec);
             return reply;
@@ -105,6 +106,8 @@ public final class Tests {
             if (missing) throw new IOException("no socket");
             return state;
         }
+
+        public void close() { }
     }
 
     /** a byte pipe with the write end's close as end of stream */
@@ -406,7 +409,7 @@ public final class Tests {
                 + "192.168.43.7      0x1         0x2         aa:bb:cc:00:00:07     *        wlan0\n"
                 + "192.168.43.9      0x1         0x0         00:00:00:00:00:00     *        wlan0\n"
                 + "10.0.0.4          0x1         0x2         aa:bb:cc:00:00:04     *        eth0\n";
-        check("ARP: complete wlan0 entries only: " + Discovery.parseArp(arp), Discovery.parseArp(arp)
+        check("ARP: complete wlan0 entries only: " + Discovery.parseArp(arp, "wlan0"), Discovery.parseArp(arp, "wlan0")
                 .equals(Arrays.asList("192.168.43.1", "192.168.43.7")));
         check("wired: resolved link-local neighbours of ncm0 only", Discovery.parseNeigh(
                 "fe80::f49d:a9ff:fe9c:4c74 lladdr f6:9d:a9:9c:4c:74 REACHABLE\nfe80::1 lladdr aa:bb:cc:00:00:01 router STALE\n"
@@ -1581,6 +1584,26 @@ public final class Tests {
         none.present = -1;
         none.now = 40000;
         check("walk-away: no phone address known never locks", !np.tick(none) && np.status().contains("state=no_phone"));
+
+        // HMG-API turns the hotspot off while the signal was already falling: a real leaving locks here, this must not
+        for (int hmg = 0; hmg < 2; hmg++) {
+            WalkAway ho = walked(10000, Integer.valueOf(-50));
+            ho.goneMs = WalkAway.GONE_HMG_MS;
+            for (int i = 1; i <= 6; i++) wtick(ho, 0, shut, Integer.valueOf(-63), 10000 + i * 1000);
+            boolean l = false;
+            for (int i = 7; i <= 14; i++) l |= wtick(ho, 0, shut, null, 10000 + i * 1000);   // still reads as the hotspot
+            check("walk-away: under HMG-API a silent phone isn't gone within 8 s", !l);
+            WalkAway.Inputs no = new WalkAway.Inputs();
+            no.ready = 0;
+            no.parked = 1;
+            no.body = shut;
+            no.present = hmg == 0 ? -1 : 0;
+            for (int i = 15; i <= 60; i++) {
+                no.now = 10000 + i * 1000;
+                l |= ho.tick(no);
+            }
+            check(hmg == 0 ? "walk-away: the hotspot turned off never locks" : "walk-away: a phone that left still locks after 15 s", l == (hmg == 1));
+        }
 
         WalkAway off = new WalkAway(null);
         wtick(off, 1, shut, NEAR, 0);

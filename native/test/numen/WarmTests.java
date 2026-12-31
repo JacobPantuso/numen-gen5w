@@ -29,9 +29,9 @@ final class WarmTests {
     static void run() {
         Hw h = new Hw();
         Warm w = new Warm(h);
-        Tests.check("warm: bad requests refused", w.request("a b", 1, 1, 10).startsWith("ERR") && w.request("x", -1, 1, 10).startsWith("ERR")
-                && w.request("x", 1, 1, 0).startsWith("ERR") && w.request("x", 1, 1, 1801).startsWith("ERR") && h.calls.isEmpty());
-        Tests.check("warm: a request starts the car", w.request("p.a", 12, 20, 60).equals("OK")
+        Tests.check("warm: bad requests refused", w.request("a b", false, 1, 1, 10).startsWith("ERR") && w.request("x", false, -1, 1, 10).startsWith("ERR")
+                && w.request("x", false, 1, 1, 0).startsWith("ERR") && w.request("x", false, 1, 1, 1801).startsWith("ERR") && h.calls.isEmpty());
+        Tests.check("warm: a request starts the car", w.request("p.a", false, 12, 20, 60).equals("OK")
                 && h.calls.equals(java.util.Arrays.asList("route 12", "time 20", "station 2,3")));
         Tests.check("warm: STATE names numen with the lease: " + w.state(), w.state().equals("STATE waiting numen 60"));
         h.calls.clear();
@@ -41,9 +41,9 @@ final class WarmTests {
         Tests.check("warm: indicator on -> active, keep-alive has no station event: " + h.calls,
                 w.state().startsWith("STATE active numen") && h.calls.equals(java.util.Arrays.asList("route 12", "time 20")));
         h.calls.clear();
-        w.request("p.a", 9, 15, 60);
+        w.request("p.a", false, 9, 15, 60);
         Tests.check("warm: renewal sends no second start", count(h.calls, "station 2,3") == 0);
-        w.request("p.b", 5, 8, 60);
+        w.request("p.b", false, 5, 8, 60);
         w.release("p.b");
         Tests.check("warm: releasing one of two keeps the car on", count(h.calls, "station 0,0") == 0);
         w.release("p.a");
@@ -54,12 +54,12 @@ final class WarmTests {
         h = new Hw();
         h.indicator = 1;
         w = new Warm(h);
-        w.request("p.c", 10, 10, 60);
+        w.request("p.c", false, 10, 10, 60);
         Tests.check("warm: another source warming -> no car call: " + h.calls, h.calls.isEmpty());
         Tests.check("warm: another source shows active with no source: " + w.state(), w.state().equals("STATE active - -1"));
         w.release("p.c");
         Tests.check("warm: releasing while another source warms sends no stop", h.calls.isEmpty());
-        w.request("p.d", 10, 10, 60);
+        w.request("p.d", false, 10, 10, 60);
         h.indicator = 0;
         h.now += 3000;
         w.tick();
@@ -68,7 +68,7 @@ final class WarmTests {
         // the lease runs out
         h = new Hw();
         w = new Warm(h);
-        w.request("p.e", 10, 10, 5);
+        w.request("p.e", false, 10, 10, 5);
         h.now += 5000;
         w.tick();
         Tests.check("warm: lease end stops the car", count(h.calls, "station 0,0") == 1 && w.state().equals("STATE off - -1"));
@@ -76,7 +76,7 @@ final class WarmTests {
         // the car ends it: that id never restarts, a new id does
         h = new Hw();
         w = new Warm(h);
-        w.request("p.f", 10, 10, 600);
+        w.request("p.f", false, 10, 10, 600);
         h.indicator = 1;
         h.now += 3000;
         w.tick();
@@ -93,17 +93,17 @@ final class WarmTests {
         w.tick();
         Tests.check("warm: off again -> the car ended it: " + w.state(), count(h.calls, "station 0,0") == 1 && w.state().startsWith("STATE ended"));
         h.calls.clear();
-        w.request("p.f", 10, 10, 600);
+        w.request("p.f", false, 10, 10, 600);
         h.now += 3000;
         w.tick();
         Tests.check("warm: the ended id doesn't restart", h.calls.isEmpty());
-        w.request("p.g", 10, 10, 600);
+        w.request("p.g", false, 10, 10, 600);
         Tests.check("warm: a new id starts again", count(h.calls, "station 2,3") == 1);
 
         // a slow car (EV6: up to 5 min) is left to start; no activation in 7 min: timed_out
         h = new Hw();
         w = new Warm(h);
-        w.request("p.h", 10, 10, 600);
+        w.request("p.h", false, 10, 10, 600);
         h.now += 5 * 60000;
         w.tick();
         Tests.check("warm: no indicator after 5 min -> still waiting, no stop", w.state().startsWith("STATE waiting numen") && count(h.calls, "station 0,0") == 0);
@@ -115,7 +115,7 @@ final class WarmTests {
         h = new Hw();
         h.ready = 0;
         w = new Warm(h);
-        w.request("p.i", 10, 10, 60);
+        w.request("p.i", false, 10, 10, 60);
         Tests.check("warm: not READY -> no car call", h.calls.isEmpty() && w.state().startsWith("STATE waiting"));
         h.ready = 1;
         h.setting = 1;
@@ -129,9 +129,9 @@ final class WarmTests {
         Tests.check("warm: close with nothing started sends nothing", h.calls.isEmpty());
         h = new Hw();
         w = new Warm(h);
-        w.request("p.j", 10, 10, 60);
+        w.request("p.j", false, 10, 10, 60);
         w.close();
         Tests.check("warm: close stops what this started", count(h.calls, "station 0,0") == 1);
-        Tests.check("warm: no request after close", w.request("p.k", 10, 10, 60).equals("ERR closing") && count(h.calls, "station 2,3") == 1);
+        Tests.check("warm: no request after close", w.request("p.k", false, 10, 10, 60).equals("ERR closing") && count(h.calls, "station 2,3") == 1);
     }
 }
